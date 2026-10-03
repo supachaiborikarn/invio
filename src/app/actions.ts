@@ -188,12 +188,12 @@ function isEditableInvoiceType(value: string): value is InvoiceType {
 
 const fuelTripItemsSchema = z.array(
   z.object({
-    date: z.string().optional(),
+    date: z.iso.date("กรอกวันที่วิ่งให้ถูกต้อง"),
     label: z.string().optional(),
-    quantity: z.coerce.number(),
-    unitPrice: z.coerce.number(),
+    quantity: z.coerce.number().int("จำนวนลิตรต้องเป็นจำนวนเต็ม").positive("จำนวนลิตรต้องมากกว่า 0"),
+    unitPrice: z.coerce.number().positive("บาทต่อลิตรต้องมากกว่า 0"),
   }),
-);
+).min(1, "ต้องเพิ่มรอบวิ่งอย่างน้อย 1 รายการ");
 
 const fuelCarryoversSchema = z.array(
   z.object({
@@ -251,18 +251,20 @@ function parseFuelTripItems(value: string): ActionFailure | { ok: true; items: I
   const parsed = fuelTripItemsSchema.safeParse(payload);
 
   if (!parsed.success) {
-    return { ok: false, message: "รายการรอบวิ่งไม่ถูกต้อง" };
+    const issue = parsed.error.issues[0];
+    const rowIndex = issue?.path[0];
+    return {
+      ok: false,
+      message: typeof rowIndex === "number"
+        ? `เที่ยวที่ ${rowIndex + 1}: ${issue.message}`
+        : "ต้องเพิ่มรอบวิ่งอย่างน้อย 1 รายการ",
+    };
   }
 
   const items = parsed.data
-    .sort((a, b) => {
-      const dateSort = (a.date ?? "").localeCompare(b.date ?? "");
-      if (dateSort) return dateSort;
-      return (a.label ?? "").localeCompare(b.label ?? "", "th");
-    })
     .map((trip, index): InvoiceItem => {
-      const quantity = Math.max(Math.round(trip.quantity), 0);
-      const unitPrice = Number.isFinite(trip.unitPrice) ? trip.unitPrice : 0;
+      const quantity = trip.quantity;
+      const unitPrice = trip.unitPrice;
       const tripLabel = trip.label?.trim() || `รอบวิ่ง ${index + 1}`;
       const tripDate = formatFuelTripDate(trip.date);
       const description = [
@@ -278,18 +280,11 @@ function parseFuelTripItems(value: string): ActionFailure | { ok: true; items: I
         quantity,
         unitPrice,
         amount: quantity * unitPrice,
-        serviceDate: trip.date
-          ? toDateValue(trip.date).toISOString()
-          : undefined,
+        serviceDate: toDateValue(trip.date).toISOString(),
         tripLabel,
         displayOrder: index,
       };
-    })
-    .filter((item) => item.quantity > 0 && item.unitPrice > 0);
-
-  if (!items.length) {
-    return { ok: false, message: "ต้องกรอกลิตรและบาทต่อลิตรอย่างน้อย 1 รายการ" };
-  }
+    });
 
   return { ok: true, items };
 }
@@ -331,7 +326,7 @@ function parseFuelCarryovers(
         quantity,
         unitPrice,
         amount,
-        includedInTotal: Boolean(row.includedInTotal),
+        includedInTotal: row.sourceInvoiceId ? false : Boolean(row.includedInTotal),
         displayOrder: index,
       };
     })
@@ -378,6 +373,23 @@ function parseEditableInvoiceItems(
 
   if (!parsed.success) {
     return { ok: false, message: "รายการในใบแจ้งหนี้ไม่ถูกต้อง" };
+  }
+
+  const invalidFuelIndex = parsed.data.findIndex((item) =>
+    item.type === "fuel_transport" && (
+      !item.description.trim() ||
+      !Number.isSafeInteger(item.quantity) ||
+      item.quantity <= 0 ||
+      !Number.isFinite(item.unitPrice) ||
+      item.unitPrice <= 0 ||
+      (item.serviceDate !== undefined && Number.isNaN(new Date(item.serviceDate).getTime()))
+    ),
+  );
+  if (invalidFuelIndex >= 0) {
+    return {
+      ok: false,
+      message: `รายการที่ ${invalidFuelIndex + 1}: กรอกรายละเอียด จำนวนลิตร และบาทต่อลิตรให้ครบ`,
+    };
   }
 
   const items = parsed.data

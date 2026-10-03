@@ -451,9 +451,10 @@ function FuelTransportInvoiceDocument({
   const issuerLines = addressLines(issuer.address);
   const tenantLines = addressLines(tenant.billingAddress);
   const sortedItems = [...invoice.items].sort((a, b) => {
+    const orderSort = (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
+    if (orderSort) return orderSort;
     const dateSort = (a.serviceDate ?? "").localeCompare(b.serviceDate ?? "");
-    if (dateSort) return dateSort;
-    return (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
+    return dateSort;
   });
   const includedCarryoverTotal = invoice.carryovers
     .filter((row) => row.includedInTotal)
@@ -625,7 +626,10 @@ function FuelTransportInvoiceDocument({
             <div className="p-2 text-[13px] leading-tight">
               <p>{invoice.notes || "-"}</p>
               <p className="mt-1">
-                ยอดค้างเก่า {includedCarryoverTotal > 0 ? "รวมในยอดต้องจ่าย" : "แสดงแยก"}
+                ยอดค้างที่รวมในยอดต้องจ่าย {formatMoney(includedCarryoverTotal)} บาท
+              </p>
+              <p className="mt-1">
+                ยอดค้างที่แสดงอ้างอิง {formatMoney(carryoverTotal - includedCarryoverTotal)} บาท
               </p>
             </div>
           </div>

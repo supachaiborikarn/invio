@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, useMemo, type FormEvent } from "react";
-import { Mail, Plus, Banknote } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { useState, useMemo, useRef, type FormEvent } from "react";
+import { Mail, Plus, LoaderCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Card,
@@ -30,7 +30,6 @@ import type { DashboardData, Payment } from "@/lib/types";
 import { formatCurrency, formatDate } from "@/lib/billing";
 import {
   EmptyState,
-  Info,
   Field,
   PrintButton,
   getTenant,
@@ -52,28 +51,42 @@ export function PaymentPanel({
   onPaymentSubmit: (event: FormEvent<HTMLFormElement>) => Promise<boolean>;
 }) {
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   const handlePaymentSubmitInternal = async (e: FormEvent<HTMLFormElement>) => {
-    const ok = await onPaymentSubmit(e);
-    if (ok) {
-      setPaymentOpen(false);
+    e.preventDefault();
+    if (submittingRef.current) return false;
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      const ok = await onPaymentSubmit(e);
+      if (ok) setPaymentOpen(false);
+      return ok;
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
-  const openInvoicesCount = data.invoices.filter((invoice) => invoice.balance > 0).length;
+  const openInvoicesCount = data.invoices.filter(
+    (invoice) => invoice.balance > 0 && invoice.status !== "void",
+  ).length;
 
   return (
     <section className="grid gap-4">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-sm font-semibold text-muted-foreground">บันทึกและประวัติการชำระเงิน</h3>
-        <Dialog open={paymentOpen} onOpenChange={setPaymentOpen}>
+        <Dialog open={paymentOpen} onOpenChange={(open) => {
+          if (!submittingRef.current) setPaymentOpen(open);
+        }}>
           <DialogTrigger asChild>
             <Button type="button" disabled={openInvoicesCount === 0} onClick={() => setPaymentOpen(true)}>
               <Plus className="size-4" />
               บันทึกรับเงิน
             </Button>
           </DialogTrigger>
-          <PaymentDialog data={data} onSubmit={handlePaymentSubmitInternal} />
+          {paymentOpen ? <PaymentDialog data={data} isSubmitting={isSubmitting} onSubmit={handlePaymentSubmitInternal} /> : null}
         </Dialog>
       </div>
 
@@ -214,50 +227,101 @@ function VoidPaymentButton({
 
 function PaymentDialog({
   data,
+  isSubmitting,
   onSubmit,
 }: {
   data: DashboardData;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  isSubmitting: boolean;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => Promise<boolean>;
 }) {
-  const openInvoices = data.invoices.filter((invoice) => invoice.balance > 0);
+  const openInvoices = data.invoices.filter(
+    (invoice) => invoice.balance > 0 && invoice.status !== "void",
+  );
   const [invoiceId, setInvoiceId] = useState(openInvoices[0]?.id ?? "");
+  const [amount, setAmount] = useState(String(openInvoices[0]?.balance ?? ""));
+  const [submitError, setSubmitError] = useState("");
   const invoice = data.invoices.find((item) => item.id === invoiceId);
 
+  function selectInvoice(nextInvoiceId: string) {
+    const nextInvoice = openInvoices.find((item) => item.id === nextInvoiceId);
+    setInvoiceId(nextInvoiceId);
+    setAmount(String(nextInvoice?.balance ?? ""));
+    setSubmitError("");
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isSubmitting) return;
+    setSubmitError("");
+    try {
+      const ok = await onSubmit(event);
+      if (!ok) setSubmitError("บันทึกไม่สำเร็จ ตรวจสอบข้อมูลแล้วลองอีกครั้ง");
+    } catch {
+      setSubmitError("บันทึกไม่สำเร็จ ลองอีกครั้ง");
+    }
+  }
+
   return (
-    <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+    <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl" showCloseButton={!isSubmitting}>
       <DialogHeader>
         <DialogTitle>บันทึกชำระเงิน</DialogTitle>
         <DialogDescription>ออกเลขใบเสร็จหลังบันทึกยอดรับเงิน</DialogDescription>
       </DialogHeader>
-      <form onSubmit={onSubmit} className="grid gap-4">
+      <form onSubmit={handleSubmit} className="grid min-w-0 gap-4" aria-busy={isSubmitting}>
         <div className="grid gap-2">
-          <Label>ใบแจ้งหนี้</Label>
-          <Select name="invoiceId" value={invoiceId} onValueChange={setInvoiceId}>
-            <SelectTrigger>
+          <Label htmlFor="paymentInvoice">ใบแจ้งหนี้</Label>
+          <Select name="invoiceId" value={invoiceId} onValueChange={selectInvoice} disabled={isSubmitting}>
+            <SelectTrigger id="paymentInvoice" className="w-full min-w-0 [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:min-w-0 [&_[data-slot=select-value]]:truncate">
               <SelectValue placeholder="เลือกใบแจ้งหนี้" />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className="max-w-[calc(100vw-3rem)]">
               {openInvoices.map((item) => (
                 <SelectItem key={item.id} value={item.id}>
-                  {item.invoiceNo} · {getTenant(data, item.tenantId)?.name ?? ""} · ค้าง {formatCurrency(item.balance)}
+                  <span className="block max-w-[32rem] truncate">
+                    {item.invoiceNo} · {getTenant(data, item.tenantId)?.name ?? ""} · ค้าง {formatCurrency(item.balance)}
+                  </span>
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field
-            label="ยอดรับ"
-            name="amount"
-            type="number"
-            step="0.01"
-            defaultValue={String(invoice?.balance ?? 0)}
-          />
+          <div className="grid gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="paymentAmount">ยอดรับ</Label>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-auto px-2 py-1 text-xs text-primary"
+                disabled={!invoice || isSubmitting}
+                onClick={() => setAmount(String(invoice?.balance ?? ""))}
+              >
+                รับเต็มยอด
+              </Button>
+            </div>
+            <Input
+              id="paymentAmount"
+              name="amount"
+              type="number"
+              min="0.01"
+              step="0.01"
+              inputMode="decimal"
+              required
+              value={amount}
+              onChange={(event) => setAmount(event.target.value)}
+              readOnly={isSubmitting}
+              aria-describedby="paymentBalance"
+            />
+            <p id="paymentBalance" className="text-xs text-muted-foreground">
+              ยอดค้าง {formatCurrency(invoice?.balance ?? 0)} · กรอกยอดบางส่วนได้
+            </p>
+          </div>
           <Field label="วันที่รับ" name="paidAt" type="date" defaultValue={today()} />
           <div className="grid gap-2">
-            <Label>ช่องทาง</Label>
-            <Select name="method" defaultValue="bank_transfer">
-              <SelectTrigger>
+            <Label htmlFor="paymentMethod">ช่องทาง</Label>
+            <Select name="method" defaultValue="bank_transfer" disabled={isSubmitting}>
+              <SelectTrigger id="paymentMethod" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -268,14 +332,16 @@ function PaymentDialog({
               </SelectContent>
             </Select>
           </div>
-          <Field label="เลขอ้างอิง" name="reference" />
+          <Field label="เลขอ้างอิง (ถ้ามี)" name="reference" required={false} />
         </div>
         <div className="grid gap-2">
           <Label htmlFor="paymentNotes">หมายเหตุ</Label>
-          <Textarea id="paymentNotes" name="notes" rows={3} />
+          <Textarea id="paymentNotes" name="notes" rows={3} readOnly={isSubmitting} />
         </div>
-        <Button type="submit" disabled={!openInvoices.length} className="w-full">
-          บันทึกชำระเงิน
+        {submitError ? <p role="alert" className="text-sm text-destructive">{submitError}</p> : null}
+        <Button type="submit" disabled={!invoice || Number(amount) <= 0 || isSubmitting} className="w-full">
+          {isSubmitting ? <LoaderCircle className="size-4 animate-spin" /> : null}
+          {isSubmitting ? "กำลังบันทึก…" : "บันทึกชำระเงิน"}
         </Button>
       </form>
     </DialogContent>

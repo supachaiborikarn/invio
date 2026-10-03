@@ -12,6 +12,8 @@ import {
   BarChart3,
   CheckCircle2,
   AlertCircle,
+  ArrowUpRight,
+  X,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent, type MouseEvent } from "react";
@@ -77,6 +79,7 @@ import type {
   Tenant,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 
 // Import panel components from workspace subfolder
 import { OverviewPanel } from "./workspace/overview-panel";
@@ -127,7 +130,8 @@ export function BillingWorkspace({
   initialData: DashboardData;
   initialTab?: WorkspaceTab;
 }) {
-  const [data, setData] = useState<DashboardData>(initialData);
+  const [demoData, setData] = useState<DashboardData>(initialData);
+  const data = initialData.databaseConfigured ? initialData : demoData;
   const [search, setSearch] = useState("");
   const [actionMessage, setActionMessage] = useState("");
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialTab);
@@ -155,7 +159,6 @@ export function BillingWorkspace({
     data.issuerProfiles.find((profile) => profile.isDefault && profile.active) ??
     data.issuerProfiles.find((profile) => profile.active) ??
     data.issuerProfiles[0];
-  const tabTriggerClass = "h-8 min-w-0 px-2 text-xs sm:text-sm";
 
   const selectTab = (tab: WorkspaceTab) => {
     setActiveTab(tab);
@@ -466,9 +469,14 @@ export function BillingWorkspace({
             vatEnabled: field(formData, "vatEnabled") === "yes",
             vatRate: selectedIssuerProfile?.vatRate ?? current.organization.vatRate,
           });
+          const carryovers = fuelCarryoversFromJson(field(formData, "carryoversJson"));
+          const includedCarryoverTotal = carryovers
+            .filter((row) => row.includedInTotal)
+            .reduce((sum, row) => sum + row.amount, 0);
+          const total = totalsForInvoice.total + includedCarryoverTotal;
           const dueDate = field(formData, "dueDate") || invoice.dueDate;
           const status = deriveInvoiceStatus({
-            total: totalsForInvoice.total,
+            total,
             paid: invoice.paid,
             dueDate,
             issued: true,
@@ -485,8 +493,10 @@ export function BillingWorkspace({
             vatEnabled: field(formData, "vatEnabled") === "yes",
             status,
             ...totalsForInvoice,
+            total,
+            carryovers,
             paid: invoice.paid,
-            balance: Math.max(totalsForInvoice.total - invoice.paid, 0),
+            balance: Math.max(total - invoice.paid, 0),
           };
         }),
       }));
@@ -1391,21 +1401,21 @@ export function BillingWorkspace({
   };
 
   return (
-    <main className="min-h-screen bg-background text-foreground font-sans antialiased">
-      <div className="mx-auto grid min-h-screen w-full max-w-[1480px] grid-cols-1 md:grid-cols-[248px_minmax(0,1fr)]">
+    <main className="billing-workspace min-h-screen bg-background text-foreground font-sans antialiased">
+      <div className="mx-auto grid min-h-screen w-full max-w-[1600px] grid-cols-1 md:grid-cols-[224px_minmax(0,1fr)]">
         {/* Sidebar */}
-        <aside className="border-b border-border bg-sidebar px-4 py-4 md:min-h-screen md:border-b-0 md:border-r">
+        <aside className="border-b border-border bg-sidebar px-4 py-4 md:sticky md:top-0 md:flex md:h-screen md:flex-col md:overflow-y-auto md:border-b-0 md:border-r md:px-5 md:py-8">
           <div className="flex items-center gap-3">
-            <div className="flex size-10 items-center justify-center rounded-md bg-primary text-primary-foreground">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-card text-primary shadow-xs">
               <ReceiptText className="size-5" />
             </div>
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold">ระบบใบแจ้งหนี้</p>
-              <p className="truncate text-xs text-muted-foreground">ค่าเช่า ค่าไฟ ค่าขนส่งน้ำมัน</p>
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">ค่าเช่า · ค่าไฟ · ขนส่ง</p>
             </div>
           </div>
 
-          <nav className="mt-6 grid grid-cols-3 gap-2 md:grid-cols-1">
+          <nav aria-label="เมนูหลัก" className="mt-4 grid grid-cols-4 gap-1 md:mt-8 md:grid-cols-1 md:gap-1.5">
             {workspaceTabs.map((item) => {
               const Icon = item.icon;
               const selected = activeTab === item.value;
@@ -1416,15 +1426,15 @@ export function BillingWorkspace({
                   key={item.value}
                   onClick={(event) => handleTabLinkClick(event, item.value)}
                   className={cn(
-                    "flex min-w-0 items-center justify-center gap-2 rounded-md px-2 py-2 text-xs transition md:justify-start md:text-sm",
+                    "workspace-nav-link flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 py-2.5 text-[11px] md:flex-row md:justify-start md:gap-3 md:px-3 md:text-sm",
                     selected
-                      ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold"
+                      ? "bg-card text-primary font-semibold shadow-xs"
                       : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                   )}
                   aria-current={selected ? "page" : undefined}
                 >
                   <Icon className="size-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
+                  <span className="whitespace-nowrap">{item.label}</span>
                 </a>
               );
             })}
@@ -1433,33 +1443,34 @@ export function BillingWorkspace({
           <a
             href={tabHref("settings")}
             onClick={(event) => handleTabLinkClick(event, "settings")}
-            className="mt-6 hidden w-full rounded-md border border-border bg-card p-3 text-left text-xs text-muted-foreground transition hover:border-primary/40 hover:bg-sidebar-accent md:block"
+            className="workspace-nav-link mt-auto hidden w-full rounded-xl pt-8 text-left text-xs text-muted-foreground hover:text-foreground md:block"
           >
             <div className="flex items-center gap-2 text-foreground">
               <Building2 className="size-4" />
               <span className="font-semibold truncate">{data.organization.name}</span>
             </div>
-            <p className="mt-2 leading-6">{data.organization.phone}</p>
-            <p>{data.organization.email}</p>
+            <p className="mt-2 flex items-center gap-1.5">ข้อมูลบริษัท <ArrowUpRight className="size-3" /></p>
           </a>
         </aside>
 
         {/* Content Area */}
-        <section className="min-w-0 px-4 py-5 sm:px-6 lg:px-8">
-          <header className="flex flex-col gap-4 border-b border-border pb-5 lg:flex-row lg:items-center lg:justify-between">
+        <section className="min-w-0 px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
+          <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <p className="text-sm text-muted-foreground">
-                รอบบิล {activeCycle?.label ?? "ยังไม่ได้สร้าง"}
+                {data.organization.name}
               </p>
-              <h1 className="mt-1 text-2xl font-bold tracking-tight text-balance sm:text-3xl">
-                จัดการใบแจ้งหนี้ผู้เช่า
+              <h1 className="mt-1 text-2xl font-semibold tracking-tight text-balance sm:text-3xl">
+                {workspaceTabs.find((item) => item.value === activeTab)?.label}
               </h1>
-              <div className="mt-3 w-full max-w-xs">
+            </div>
+              <div className="grid w-full gap-1.5 sm:w-64">
+                <label id="billing-cycle-label" className="text-xs text-muted-foreground">รอบบิลที่กำลังทำงาน</label>
                 <Select
                   value={activeCycle?.id ?? ""}
                   onValueChange={setSelectedCycleId}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger aria-labelledby="billing-cycle-label" className="w-full bg-card">
                     <SelectValue placeholder="เลือกรอบบิล" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1471,14 +1482,13 @@ export function BillingWorkspace({
                   </SelectContent>
                 </Select>
               </div>
-            </div>
           </header>
 
           {/* Metrics */}
-          <section className="grid gap-3 py-5 sm:grid-cols-2 xl:grid-cols-4">
+          <section aria-label="สรุปรอบบิล" className="grid grid-cols-2 gap-3 py-6 xl:grid-cols-4">
             <MetricCard
               icon={ReceiptText}
-              label="ยอดค้าง"
+              label="ยอดรอรับชำระ"
               value={formatCurrency(totals.outstanding)}
               note={`${totals.openInvoiceCount} ใบยังไม่ปิด`}
             />
@@ -1492,24 +1502,30 @@ export function BillingWorkspace({
               icon={Gauge}
               label="หน่วยไฟเดือนนี้"
               value={`${formatNumber(totals.electricUsage)} หน่วย`}
-              note={`${data.meterReadings.filter(hasMeterImage).length} รูปมิเตอร์`}
+              note={`${cycleReadings.filter(hasMeterImage).length} รูปมิเตอร์ในรอบนี้`}
             />
             <MetricCard
               icon={Users}
               label="ผู้เช่าใช้งาน"
-              value={`${data.tenants.length} ราย`}
-              note={`${data.units.length} พื้นที่เช่า`}
+              value={`${data.tenants.filter((tenant) => tenant.status === "active").length} ราย`}
+              note={`${data.units.filter((unit) => unit.status === "occupied").length} พื้นที่ใช้งาน`}
             />
           </section>
 
-          {/* Config Strip */}
-          <ConfigStrip data={data} />
+          {!data.databaseConfigured ? (
+            <p className="mb-4 rounded-xl bg-[var(--tone-info-soft)] px-4 py-3 text-sm text-[var(--tone-info)]">
+              โหมดทดลอง · ข้อมูลที่กรอกจะอยู่จนกว่าจะโหลดหน้าใหม่
+            </p>
+          ) : null}
 
           {/* Action Notification Alert */}
           {actionMessage ? (
-            <div className="mt-3 flex items-center gap-2 border border-border bg-card px-3 py-2 text-sm text-muted-foreground shadow-xs animate-in fade-in duration-300">
+            <div role="status" aria-live="polite" className="mb-4 flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm shadow-xs">
               <AlertCircle className="size-4 shrink-0 text-primary" />
-              <span>{actionMessage}</span>
+              <span className="min-w-0 flex-1">{actionMessage}</span>
+              <Button type="button" variant="ghost" size="icon-sm" onClick={() => setActionMessage("")} aria-label="ปิดข้อความ">
+                <X className="size-4" />
+              </Button>
             </div>
           ) : null}
 
@@ -1517,14 +1533,14 @@ export function BillingWorkspace({
           <Tabs
             value={activeTab}
             onValueChange={(value) => selectTab(value as WorkspaceTab)}
-            className="mt-5"
+            className="mt-1"
           >
-            <TabsList className="!grid !h-auto w-full grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-8">
+            <TabsList className="hidden">
               {workspaceTabs.map((item) => (
                 <TabsTrigger
                   key={item.value}
                   asChild
-                  className={tabTriggerClass}
+                  tabIndex={-1}
                   value={item.value}
                 >
                   <a
@@ -1604,6 +1620,7 @@ export function BillingWorkspace({
             </TabsContent>
 
             <TabsContent value="settings" id="ตั้งค่า" className="mt-4">
+              <ConfigStrip data={data} />
               <SettingsPanel
                 data={data}
                 onOrganizationSubmit={handleOrganizationSubmit}
@@ -1671,13 +1688,13 @@ function MetricCard({
   note: string;
 }) {
   return (
-    <Card className="rounded-md border border-border shadow-xs">
+    <Card className="min-w-0 rounded-2xl border border-border/60 shadow-xs">
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
         <CardDescription className="text-xs">{label}</CardDescription>
         <Icon className="size-4 text-muted-foreground shrink-0" />
       </CardHeader>
       <CardContent>
-        <div className="text-2xl font-bold font-mono tracking-tight text-foreground tabular-nums">{value}</div>
+        <div className="text-base font-semibold tracking-tight text-foreground tabular-nums min-[375px]:text-lg lg:text-2xl">{value}</div>
         <p className="mt-1 text-xs text-muted-foreground">{note}</p>
       </CardContent>
     </Card>
@@ -1687,24 +1704,24 @@ function MetricCard({
 function ConfigStrip({ data }: { data: DashboardData }) {
   const items = [
     {
-      label: "Neon",
+      label: "ฐานข้อมูล",
       ok: data.databaseConfigured,
-      text: data.databaseConfigured ? "เชื่อมฐานข้อมูลแล้ว" : "ใช้ข้อมูล demo",
+      text: data.databaseConfigured ? "บันทึกข้อมูลได้" : "โหมดทดลอง",
     },
     {
-      label: "Cloudinary",
+      label: "รูปมิเตอร์",
       ok: data.cloudinaryConfigured,
-      text: data.cloudinaryConfigured ? "พร้อมเก็บรูป" : "ยังไม่ตั้งค่า env",
+      text: data.cloudinaryConfigured ? "พร้อมเก็บรูป" : "ยังไม่ตั้งค่า",
     },
     {
-      label: "Clerk",
+      label: "เข้าสู่ระบบ",
       ok: data.clerkConfigured,
-      text: data.clerkConfigured ? "เปิดล็อกอินแล้ว" : "โหมด dev ไม่บังคับล็อกอิน",
+      text: data.clerkConfigured ? "พร้อมใช้งาน" : "โหมดทดลอง",
     },
     {
-      label: "Stripe",
+      label: "รับเงินออนไลน์",
       ok: data.stripeConfigured,
-      text: data.stripeConfigured ? "พร้อมรับเงินออนไลน์" : "ยังไม่ตั้งค่า env",
+      text: data.stripeConfigured ? "พร้อมรับเงิน" : "ยังไม่ตั้งค่า",
     },
     {
       label: "อีเมล",
@@ -1714,7 +1731,7 @@ function ConfigStrip({ data }: { data: DashboardData }) {
   ];
 
   return (
-    <section className="grid gap-2 sm:grid-cols-2 md:grid-cols-5">
+    <section aria-label="สถานะระบบ" className="mb-5 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
       {items.map((item) => (
         <div
           key={item.label}

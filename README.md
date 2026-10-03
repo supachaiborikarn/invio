@@ -52,6 +52,7 @@ BILLING_EMAIL_FROM=
 npm run dev
 npm run build
 npm run lint
+npm test
 npm run typecheck
 npm run db:generate
 npm run db:migrate

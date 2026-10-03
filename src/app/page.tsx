@@ -46,19 +46,8 @@ export default async function Home({
   }
 
   const data = await getDashboardData();
-  const dataKey = [
-    initialTab,
-    data.cycles.map((cycle) => `${cycle.id}:${cycle.status}`).join("|"),
-    data.tenants.length,
-    data.units.length,
-    data.meterReadings.length,
-    data.invoices.length,
-    data.payments.length,
-  ].join("-");
-
   return (
     <BillingWorkspace
-      key={dataKey}
       initialData={data}
       initialTab={initialTab}
     />

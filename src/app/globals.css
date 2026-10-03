@@ -1,17 +1,18 @@
-/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 */
+/* Hallmark · macrostructure: Workbench · genre: modern-minimal · theme: Quiet · tone: soft · anchor hue: blue */
+/* Hallmark · pre-emit critique: P5 H5 E4 S5 R5 V4 */
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "../../tokens.css";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: "Noto Sans Thai", "Geist", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, monospace;
-  --font-heading: "Noto Sans Thai", "Geist", ui-sans-serif, system-ui,
-    sans-serif;
+  --font-sans: var(--font-body);
+  --font-mono: var(--font-outlier);
+  --font-heading: var(--font-display);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -51,46 +52,46 @@
 }
 
 :root {
-  --background: oklch(0.985 0.004 110);
-  --foreground: oklch(0.19 0.015 230);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.19 0.015 230);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.19 0.015 230);
-  --primary: oklch(0.34 0.07 188);
-  --primary-foreground: oklch(0.99 0.004 110);
-  --secondary: oklch(0.945 0.012 110);
-  --secondary-foreground: oklch(0.23 0.015 230);
-  --muted: oklch(0.955 0.006 110);
-  --muted-foreground: oklch(0.47 0.018 230);
-  --accent: oklch(0.9 0.055 86);
-  --accent-foreground: oklch(0.25 0.03 70);
-  --destructive: oklch(0.57 0.19 28);
-  --border: oklch(0.88 0.012 120);
-  --input: oklch(0.88 0.012 120);
-  --ring: oklch(0.53 0.09 188);
-  --chart-1: oklch(0.55 0.11 188);
-  --chart-2: oklch(0.62 0.14 83);
-  --chart-3: oklch(0.5 0.1 260);
-  --chart-4: oklch(0.58 0.12 35);
-  --chart-5: oklch(0.45 0.08 145);
-  --radius: 0.5rem;
-  --sidebar: oklch(0.955 0.009 120);
-  --sidebar-foreground: oklch(0.22 0.015 230);
-  --sidebar-primary: oklch(0.34 0.07 188);
-  --sidebar-primary-foreground: oklch(0.99 0.004 110);
-  --sidebar-accent: oklch(0.91 0.018 120);
-  --sidebar-accent-foreground: oklch(0.19 0.015 230);
-  --sidebar-border: oklch(0.86 0.014 120);
-  --sidebar-ring: oklch(0.53 0.09 188);
-  --tone-ok: oklch(0.42 0.1 150);
-  --tone-ok-soft: oklch(0.92 0.045 150);
-  --tone-warn: oklch(0.48 0.12 72);
-  --tone-warn-soft: oklch(0.93 0.062 86);
-  --tone-danger: oklch(0.48 0.17 28);
-  --tone-danger-soft: oklch(0.93 0.045 28);
-  --tone-info: oklch(0.38 0.09 230);
-  --tone-info-soft: oklch(0.92 0.036 230);
+  --background: var(--color-paper);
+  --foreground: var(--color-ink);
+  --card: var(--color-surface);
+  --card-foreground: var(--color-ink);
+  --popover: var(--color-surface);
+  --popover-foreground: var(--color-ink);
+  --primary: var(--color-accent);
+  --primary-foreground: var(--color-accent-ink);
+  --secondary: var(--color-paper-2);
+  --secondary-foreground: var(--color-ink);
+  --muted: var(--color-paper-2);
+  --muted-foreground: var(--color-ink-2);
+  --accent: var(--color-accent-soft);
+  --accent-foreground: var(--color-accent);
+  --destructive: var(--color-danger);
+  --border: var(--color-rule);
+  --input: var(--color-rule);
+  --ring: var(--color-focus);
+  --chart-1: var(--color-accent);
+  --chart-2: var(--color-success);
+  --chart-3: var(--color-ink-2);
+  --chart-4: var(--color-warning);
+  --chart-5: var(--color-danger);
+  --radius: var(--radius-card);
+  --sidebar: var(--color-paper-2);
+  --sidebar-foreground: var(--color-ink);
+  --sidebar-primary: var(--color-accent);
+  --sidebar-primary-foreground: var(--color-accent-ink);
+  --sidebar-accent: var(--color-accent-soft);
+  --sidebar-accent-foreground: var(--color-accent);
+  --sidebar-border: var(--color-rule);
+  --sidebar-ring: var(--color-focus);
+  --tone-ok: var(--color-success);
+  --tone-ok-soft: var(--color-success-soft);
+  --tone-warn: var(--color-warning);
+  --tone-warn-soft: var(--color-warning-soft);
+  --tone-danger: var(--color-danger);
+  --tone-danger-soft: var(--color-danger-soft);
+  --tone-info: var(--color-accent);
+  --tone-info-soft: var(--color-accent-soft);
 }
 
 .dark {
@@ -139,9 +140,7 @@
 
   body {
     @apply bg-background text-foreground;
-    font-family:
-      var(--font-noto-thai), var(--font-geist-sans), ui-sans-serif, system-ui,
-      sans-serif;
+    font-family: var(--font-body);
   }
 
   html {
@@ -152,6 +151,79 @@
   h2,
   h3 {
     overflow-wrap: anywhere;
+  }
+}
+
+/* Shared controls use the same dimensions in every workspace panel. */
+.billing-workspace [data-slot="card"] {
+  border-radius: var(--radius-card);
+  box-shadow: 0 1px 3px var(--color-shadow);
+}
+
+[data-slot="button"] {
+  min-height: 2.25rem;
+  border-radius: var(--radius-input);
+  transition: transform var(--dur-short) var(--ease-out);
+}
+
+[data-slot="button"][data-variant="default"]:hover {
+  filter: brightness(0.94);
+}
+
+[data-slot="button"][data-size="default"],
+[data-slot="input"],
+[data-slot="select-trigger"] {
+  min-height: 2.75rem;
+}
+
+[data-slot="input"],
+[data-slot="textarea"],
+[data-slot="select-trigger"] {
+  border-radius: var(--radius-input);
+  background-color: var(--card);
+  transition: none;
+}
+
+[data-slot="dialog-content"] {
+  width: calc(100% - var(--space-lg));
+  border-radius: var(--radius-dialog);
+  padding: var(--space-md);
+}
+
+[data-slot="dialog-title"] {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: 1.4;
+  padding-right: var(--space-lg);
+}
+
+[data-slot="dialog-overlay"] {
+  background: var(--color-overlay);
+  backdrop-filter: none;
+}
+
+.workspace-nav-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  [data-slot="button"] {
+    min-height: 2.75rem;
+  }
+
+  [data-slot="dialog-content"] {
+    padding: var(--space-sm);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

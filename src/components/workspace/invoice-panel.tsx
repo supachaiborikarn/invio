@@ -1,18 +1,21 @@
 "use client";
 
-import { useState, useMemo, type FormEvent } from "react";
+import { useState, useMemo, useRef, type FormEvent } from "react";
 import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  Copy,
+  LoaderCircle,
   Mail,
   Pencil,
   Plus,
   Printer,
+  Search,
   Trash2,
+  Undo2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -47,7 +50,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import type { DashboardData, Invoice, InvoiceItem, InvoiceType } from "@/lib/types";
+import type { DashboardData, Invoice, InvoiceStatus, InvoiceType } from "@/lib/types";
 import {
   formatCurrency,
   formatDate,
@@ -65,7 +68,6 @@ import {
   invoiceTypeBadge,
   dateInputValue,
   editableInvoiceTypes,
-  today,
   createFuelCarryoverRow,
   createFuelTripRow,
   getDefaultFuelTransportUnitPrice,
@@ -106,6 +108,7 @@ export function InvoicePanel({
     if (ok) {
       setRentOpen(false);
     }
+    return ok;
   };
 
   const handleFuelSubmitInternal = async (e: FormEvent<HTMLFormElement>) => {
@@ -113,14 +116,15 @@ export function InvoicePanel({
     if (ok) {
       setFuelOpen(false);
     }
+    return ok;
   };
 
   return (
     <section className="grid gap-4">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h3 className="text-sm font-semibold text-muted-foreground">เอกสารเรียกเก็บเงินประจำรอบบิล</h3>
         {activeCycle && activeCycle.status !== "closed" && (
-          <div className="flex gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex">
             <Dialog open={rentOpen} onOpenChange={setRentOpen}>
               <DialogTrigger asChild>
                 <Button type="button" variant="outline" size="sm" onClick={() => setRentOpen(true)}>
@@ -128,24 +132,24 @@ export function InvoicePanel({
                   ใบค่าเช่า
                 </Button>
               </DialogTrigger>
-              <RentInvoiceDialog
+              {rentOpen ? <RentInvoiceDialog
                 data={data}
                 activeCycle={activeCycle}
                 onSubmit={handleRentSubmitInternal}
-              />
+              /> : null}
             </Dialog>
             <Dialog open={fuelOpen} onOpenChange={setFuelOpen}>
               <DialogTrigger asChild>
-                <Button type="button" variant="outline" size="sm" onClick={() => setFuelOpen(true)}>
+                <Button type="button" size="sm" onClick={() => setFuelOpen(true)}>
                   <Plus className="size-4" />
                   ใบขนส่งน้ำมัน
                 </Button>
               </DialogTrigger>
-              <FuelTransportInvoiceDialog
+              {fuelOpen ? <FuelTransportInvoiceDialog
                 data={data}
                 activeCycle={activeCycle}
                 onSubmit={handleFuelSubmitInternal}
-              />
+              /> : null}
             </Dialog>
           </div>
         )}
@@ -180,14 +184,26 @@ export function InvoiceList({
   onSendReminder?: (invoiceId: string) => void;
   onVoidInvoice?: (invoiceId: string) => Promise<boolean>;
 }) {
-  const invoices = useMemo(() => {
-    const sourceInvoices = cycleId
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<InvoiceStatus | "all">("all");
+  const sourceInvoices = useMemo(
+    () => cycleId
       ? data.invoices.filter((invoice) => invoice.cycleId === cycleId)
-      : data.invoices;
-    return compact ? sourceInvoices.slice(0, 5) : sourceInvoices;
-  }, [data.invoices, cycleId, compact]);
+      : data.invoices,
+    [data.invoices, cycleId],
+  );
+  const invoices = useMemo(() => {
+    if (compact) return sourceInvoices.slice(0, 5);
+    const query = search.trim().toLocaleLowerCase("th");
+    return sourceInvoices.filter((invoice) => {
+      const tenant = getTenant(data, invoice.tenantId);
+      const matchesQuery = !query || [invoice.invoiceNo, tenant?.name, tenant?.code]
+        .filter(Boolean).join(" ").toLocaleLowerCase("th").includes(query);
+      return matchesQuery && (status === "all" || invoice.status === status);
+    });
+  }, [sourceInvoices, data, compact, search, status]);
 
-  if (!invoices.length) return <EmptyState label="ยังไม่มีใบแจ้งหนี้" />;
+  if (!sourceInvoices.length) return <EmptyState label="ยังไม่มีใบแจ้งหนี้" />;
 
   if (compact) {
     return (
@@ -196,7 +212,7 @@ export function InvoiceList({
           const tenant = getTenant(data, invoice.tenantId);
 
           return (
-            <Card key={invoice.id} className="rounded-md border border-border shadow-xs">
+            <Card key={invoice.id} className="rounded-2xl border border-border/70 shadow-xs">
               <CardContent className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -228,7 +244,38 @@ export function InvoiceList({
 
   return (
     <section className="grid gap-3">
-      <div className="hidden overflow-hidden border border-border bg-card md:block">
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_12rem]">
+        <div className="relative min-w-0">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            aria-label="ค้นหาเลขที่ใบแจ้งหนี้หรือผู้ถูกเรียกเก็บ"
+            placeholder="ค้นหาเลขที่ใบแจ้งหนี้หรือชื่อลูกค้า"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            className="pl-9"
+            type="search"
+          />
+        </div>
+        <Select value={status} onValueChange={(value) => setStatus(value as InvoiceStatus | "all")}>
+          <SelectTrigger className="w-full" aria-label="กรองสถานะใบแจ้งหนี้">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">ทุกสถานะ</SelectItem>
+            <SelectItem value="draft">ร่าง</SelectItem>
+            <SelectItem value="issued">รอชำระ</SelectItem>
+            <SelectItem value="partial">ชำระบางส่วน</SelectItem>
+            <SelectItem value="overdue">เกินกำหนด</SelectItem>
+            <SelectItem value="paid">ชำระครบ</SelectItem>
+            <SelectItem value="void">ยกเลิก</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <p className="text-xs text-muted-foreground" aria-live="polite">
+        แสดง {invoices.length} จาก {sourceInvoices.length} ใบ
+      </p>
+      {!invoices.length ? <EmptyState label="ไม่พบใบแจ้งหนี้ที่ตรงกับการค้นหา" /> : null}
+      {invoices.length > 0 ? <div className="hidden overflow-hidden rounded-2xl border border-border/70 bg-card md:block">
         <Table>
           <TableHeader>
             <TableRow>
@@ -308,14 +355,14 @@ export function InvoiceList({
             })}
           </TableBody>
         </Table>
-      </div>
+      </div> : null}
 
       <div className="grid gap-3 md:hidden">
         {invoices.map((invoice) => {
           const tenant = getTenant(data, invoice.tenantId);
 
           return (
-            <Card key={invoice.id} className="rounded-md border border-border shadow-xs">
+            <Card key={invoice.id} className="rounded-2xl border border-border/70 shadow-xs">
               <CardHeader className="pb-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -490,12 +537,12 @@ function InvoiceEditButton({
         <Pencil className="size-4" />
         {isOutline ? "แก้ไข" : <span className="sr-only">แก้ไข</span>}
       </Button>
-      <InvoiceEditDialog
+      {open ? <InvoiceEditDialog
         data={data}
         invoice={invoice}
         onSaved={() => setOpen(false)}
         onUpdateInvoice={onUpdateInvoice}
-      />
+      /> : null}
     </Dialog>
   );
 }
@@ -516,13 +563,22 @@ function InvoiceEditDialog({
     invoice.issuerProfileId ?? getDefaultIssuerProfile(data)?.id ?? "",
   );
   const [vatEnabled, setVatEnabled] = useState(invoice.vatEnabled ? "yes" : "no");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const saveLock = useRef(false);
+  const [fuelQuantity, setFuelQuantity] = useState(
+    String(invoice.items.find((item) => item.type === "fuel_transport")?.quantity ?? ""),
+  );
+  const [fuelPrice, setFuelPrice] = useState(
+    String(invoice.items.find((item) => item.type === "fuel_transport")?.unitPrice ?? ""),
+  );
   const [rows, setRows] = useState<InvoiceEditFormRow[]>(() =>
     invoice.items.length
       ? invoice.items.map((item) => createInvoiceEditRow(item))
       : [createInvoiceEditRow()],
   );
   const [carryoverMode, setCarryoverMode] = useState<"include" | "display">(
-    invoice.carryovers.some((row) => row.includedInTotal) ? "include" : "display",
+    invoice.carryovers.some((row) => row.includedInTotal && !row.sourceInvoiceId) ? "include" : "display",
   );
   const [carryoverRows, setCarryoverRows] = useState<FuelCarryoverFormRow[]>(() =>
     invoice.carryovers.map((row, index) =>
@@ -599,20 +655,41 @@ function InvoiceEditDialog({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const ok = await onUpdateInvoice(new FormData(event.currentTarget));
-    if (ok) onSaved();
+    if (saveLock.current) return;
+    if (!rows.every((row) => row.description.trim() && Number.isInteger(Number(row.quantity))
+      && Number(row.quantity) > 0 && Number.isFinite(Number(row.unitPrice)) && Number(row.unitPrice) > 0)) {
+      setSaveError("กรอกรายละเอียด จำนวน และราคาของทุกรายการให้ครบ");
+      return;
+    }
+    const formData = new FormData(event.currentTarget);
+    saveLock.current = true;
+    setSaving(true);
+    setSaveError("");
+    try {
+      const ok = await onUpdateInvoice(formData);
+      if (ok) onSaved();
+      else setSaveError("ยังบันทึกไม่สำเร็จ กรุณาตรวจสอบข้อมูลแล้วลองอีกครั้ง");
+    } catch {
+      setSaveError("บันทึกไม่สำเร็จ กรุณาลองอีกครั้ง");
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
+    }
   }
 
   return (
-    <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-5xl">
+    <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-5xl" showCloseButton={!saving}
+      onEscapeKeyDown={(event) => { if (saving) event.preventDefault(); }}
+      onPointerDownOutside={(event) => { if (saving) event.preventDefault(); }}>
       <DialogHeader>
         <DialogTitle>แก้ไขใบแจ้งหนี้ {invoice.invoiceNo}</DialogTitle>
         <DialogDescription>แก้ผู้ถูกเรียกเก็บ รายการ ยอด และวันครบกำหนด</DialogDescription>
       </DialogHeader>
-      <form onSubmit={handleSubmit} className="grid gap-4">
+      <form onSubmit={handleSubmit} className="grid gap-4" aria-busy={saving}>
         <input type="hidden" name="invoiceId" value={invoice.id} />
         <input type="hidden" name="itemsJson" value={itemsJson} />
         <input type="hidden" name="carryoversJson" value={carryoversJson} />
+        <fieldset disabled={saving} className="grid min-w-0 gap-4">
         <div className="grid gap-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="grid min-w-0 gap-2">
@@ -686,18 +763,39 @@ function InvoiceEditDialog({
         </div>
 
         <div className="grid gap-3">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <Label>รายการในใบแจ้งหนี้</Label>
             <Button type="button" variant="outline" size="sm" onClick={addRow}>
               <Plus className="size-4" />
               เพิ่มรายการ
             </Button>
           </div>
+          {rows.some((row) => row.type === "fuel_transport") ? (
+            <div className="grid gap-3 rounded-2xl border border-border/70 bg-muted/40 p-3">
+              <p className="text-sm font-medium">ใช้ค่าเดียวกันกับทุกเที่ยวขนส่งน้ำมัน</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-2">
+                  <Label htmlFor="editSharedFuelQuantity">จำนวนลิตรต่อเที่ยว</Label>
+                  <div className="flex min-w-0 gap-2">
+                    <Input id="editSharedFuelQuantity" inputMode="numeric" value={fuelQuantity} onChange={(event) => setFuelQuantity(event.target.value)} className="min-w-0" />
+                    <Button type="button" variant="outline" disabled={!Number.isInteger(Number(fuelQuantity)) || Number(fuelQuantity) <= 0} onClick={() => setRows((current) => current.map((row) => row.type === "fuel_transport" ? { ...row, quantity: fuelQuantity } : row))}>ใช้ทุกเที่ยว</Button>
+                  </div>
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="editSharedFuelPrice">บาทต่อลิตร</Label>
+                  <div className="flex min-w-0 gap-2">
+                    <Input id="editSharedFuelPrice" inputMode="decimal" value={fuelPrice} onChange={(event) => setFuelPrice(event.target.value)} className="min-w-0" />
+                    <Button type="button" variant="outline" disabled={!Number.isFinite(Number(fuelPrice)) || Number(fuelPrice) <= 0} onClick={() => setRows((current) => current.map((row) => row.type === "fuel_transport" ? { ...row, unitPrice: fuelPrice } : row))}>ใช้ทุกเที่ยว</Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
           <div className="grid gap-3">
             {rows.map((row, index) => (
               <div
                 key={row.id}
-                className="grid gap-3 rounded-lg border p-3 lg:grid-cols-[9rem_minmax(0,1fr)_6rem_9rem_2.5rem]"
+                className="grid min-w-0 gap-3 rounded-2xl border border-border/70 p-3 lg:grid-cols-[9rem_minmax(0,1fr)_6rem_9rem_2.5rem]"
               >
                 <div className="grid gap-2">
                   <Label>ประเภท</Label>
@@ -725,6 +823,7 @@ function InvoiceEditDialog({
                   </Label>
                   <Input
                     id={`editInvoiceDescription-${row.id}`}
+                    required
                     value={row.description}
                     placeholder={`รายการ ${index + 1}`}
                     onChange={(event) =>
@@ -737,6 +836,7 @@ function InvoiceEditDialog({
                   <Input
                     id={`editInvoiceQuantity-${row.id}`}
                     type="number"
+                    required
                     min="1"
                     step="1"
                     value={row.quantity}
@@ -750,7 +850,8 @@ function InvoiceEditDialog({
                   <Input
                     id={`editInvoicePrice-${row.id}`}
                     type="number"
-                    min="0"
+                    required
+                    min="0.01"
                     step="0.01"
                     value={row.unitPrice}
                     onChange={(event) =>
@@ -779,12 +880,12 @@ function InvoiceEditDialog({
         </div>
 
         {invoice.type === "fuel_transport" || invoice.carryovers.length ? (
-          <div className="grid gap-3 rounded-md border border-border p-3">
-            <div className="flex items-center justify-between gap-3">
+          <div className="grid gap-3 rounded-2xl border border-border/70 p-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <Label>ยอดค้างเก่า</Label>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  แก้ไขหรือลบยอดจากเดือนก่อนที่ติดมากับใบนี้ได้
+                  ยอดจากใบเดิมแสดงไว้อ้างอิงและชำระตามใบเดิม ยอดค้างที่เพิ่มเองเลือกนำมารวมได้
                 </p>
               </div>
               <Button type="button" variant="outline" size="sm" onClick={addCarryoverRow}>
@@ -797,8 +898,8 @@ function InvoiceEditDialog({
               <Select value={carryoverMode} onValueChange={(value) => setCarryoverMode(value as "include" | "display")}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="include">รวมในยอดต้องจ่าย</SelectItem>
-                  <SelectItem value="display">แสดงแยกไว้เฉย ๆ</SelectItem>
+                  <SelectItem value="include">รวมยอดที่เพิ่มเอง</SelectItem>
+                  <SelectItem value="display">แสดงอ้างอิง</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -833,7 +934,9 @@ function InvoiceEditDialog({
             rows={3}
           />
         </div>
-        <Button type="submit" className="w-full">บันทึกการแก้ไข</Button>
+        {saveError ? <p role="alert" className="text-sm text-destructive">{saveError}</p> : null}
+        <Button type="submit" className="w-full" disabled={saving}>{saving ? <><LoaderCircle className="size-4 animate-spin" /> กำลังบันทึก…</> : "บันทึกการแก้ไข"}</Button>
+        </fieldset>
       </form>
     </DialogContent>
   );
@@ -951,13 +1054,13 @@ function FuelTransportInvoiceDialog({
 }: {
   data: DashboardData;
   activeCycle: DashboardData["cycles"][number];
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => Promise<boolean>;
 }) {
   const initialTenantId = data.tenants[0]?.id ?? "";
   const [tenantId, setTenantId] = useState(initialTenantId);
   const defaultIssuer = getDefaultIssuerProfile(data);
   const [issuerProfileId, setIssuerProfileId] = useState(defaultIssuer?.id ?? "");
-  const [carryoverMode, setCarryoverMode] = useState<"include" | "display">("include");
+  const [carryoverMode, setCarryoverMode] = useState<"include" | "display">("display");
   const defaultTripDate = activeCycle.periodStart.slice(0, 10);
   const [tripRows, setTripRows] = useState<FuelTripFormRow[]>(() => [
     createFuelTripRow(
@@ -966,6 +1069,21 @@ function FuelTransportInvoiceDialog({
       getDefaultFuelTransportUnitPrice(getTenant(data, initialTenantId)),
     ),
   ]);
+  const [sameQuantity, setSameQuantity] = useState(false);
+  const [samePrice, setSamePrice] = useState(false);
+  const [sharedQuantity, setSharedQuantity] = useState("");
+  const [sharedPrice, setSharedPrice] = useState(
+    getDefaultFuelTransportUnitPrice(getTenant(data, initialTenantId)),
+  );
+  const [sharedSnapshot, setSharedSnapshot] = useState<FuelTripFormRow[] | null>(null);
+  const [tripsToAdd, setTripsToAdd] = useState("1");
+  const [discount, setDiscount] = useState("0");
+  const [vatEnabled, setVatEnabled] = useState(
+    getTenant(data, initialTenantId)?.vatEnabled ?? true ? "yes" : "no",
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const submissionLock = useRef(false);
   const createAutoCarryovers = (nextTenantId: string) =>
     data.invoices
       .filter(
@@ -996,7 +1114,9 @@ function FuelTransportInvoiceDialog({
     [tripRows],
   );
   const normalizedCarryovers = useMemo(
-    () => normalizeFuelCarryoverRows(carryoverRows, carryoverMode === "include"),
+    () => normalizeFuelCarryoverRows(carryoverRows, carryoverMode === "include").map((row) =>
+      row.sourceInvoiceId ? { ...row, includedInTotal: false } : row,
+    ),
     [carryoverRows, carryoverMode],
   );
   const tripSubtotal = normalizedTrips.reduce(
@@ -1007,8 +1127,22 @@ function FuelTransportInvoiceDialog({
     (sum, row) => sum + row.amount,
     0,
   );
-  const includedCarryoverTotal =
-    carryoverMode === "include" ? carryoverTotal : 0;
+  const includedCarryoverTotal = normalizedCarryovers
+    .filter((row) => row.includedInTotal)
+    .reduce((sum, row) => sum + row.amount, 0);
+  const totalLiters = normalizedTrips.reduce((sum, row) => sum + row.quantity, 0);
+  const vatRate = data.issuerProfiles.find((profile) => profile.id === issuerProfileId)?.vatRate
+    ?? data.organization.vatRate;
+  const taxable = Math.max(tripSubtotal - Math.max(Number(discount) || 0, 0), 0);
+  const vatAmount = vatEnabled === "yes" ? taxable * vatRate / 100 : 0;
+  const grandTotal = taxable + vatAmount + includedCarryoverTotal;
+  const validTrips = tripRows.every((row) =>
+    row.date && row.quantity.trim() && Number.isInteger(Number(row.quantity))
+    && Number(row.quantity) > 0 && row.unitPrice.trim()
+    && Number.isFinite(Number(row.unitPrice)) && Number(row.unitPrice) > 0,
+  );
+  const addCount = Number(tripsToAdd);
+  const validAddCount = Number.isInteger(addCount) && addCount >= 1 && addCount <= 31;
   const itemsJson = JSON.stringify(normalizedTrips);
   const carryoversJson = JSON.stringify(normalizedCarryovers);
 
@@ -1021,9 +1155,16 @@ function FuelTransportInvoiceDialog({
     );
 
     setTenantId(nextTenantId);
+    setVatEnabled(getTenant(data, nextTenantId)?.vatEnabled ?? true ? "yes" : "no");
+    setSharedSnapshot(null);
+    const nextSharedPrice = sharedPrice === "" || sharedPrice === currentDefaultUnitPrice
+      ? nextDefaultUnitPrice : sharedPrice;
+    setSharedPrice(nextSharedPrice);
     setTripRows((current) =>
       current.map((row) =>
-        row.unitPrice === "" || row.unitPrice === currentDefaultUnitPrice
+        samePrice
+          ? { ...row, unitPrice: nextSharedPrice }
+          : row.unitPrice === "" || row.unitPrice === currentDefaultUnitPrice
           ? { ...row, unitPrice: nextDefaultUnitPrice }
           : row,
       ),
@@ -1043,11 +1184,65 @@ function FuelTransportInvoiceDialog({
     );
   };
 
-  const addTripRow = () => {
-    setTripRows((current) => [
-      ...current,
-      createFuelTripRow(defaultTripDate, current.length, defaultFuelUnitPrice),
-    ]);
+  const nextTripIndex = (rows: FuelTripFormRow[]) => Math.max(
+    rows.length,
+    ...rows.map((row) => Number(/^รอบวิ่ง (\d+)$/.exec(row.label)?.[1]) || 0),
+  );
+
+  const addTripRows = () => {
+    if (!validAddCount) return;
+    setTripRows((current) => {
+      const last = current.at(-1);
+      const latestDate = current.reduce((latest, row) => row.date > latest ? row.date : latest, "") || defaultTripDate;
+      const nextIndex = nextTripIndex(current);
+      const added = Array.from({ length: addCount }, (_, index) => ({
+        ...createFuelTripRow(latestDate, nextIndex + index, samePrice ? sharedPrice : last?.unitPrice || defaultFuelUnitPrice),
+        quantity: sameQuantity ? sharedQuantity : last?.quantity ?? "",
+      }));
+      return [...current, ...added];
+    });
+  };
+
+  const copyTripRow = (rowId: string) => {
+    setTripRows((current) => {
+      const index = current.findIndex((row) => row.id === rowId);
+      if (index < 0) return current;
+      const source = current[index];
+      const copied = {
+        ...createFuelTripRow(source.date, nextTripIndex(current), samePrice ? sharedPrice : source.unitPrice),
+        quantity: sameQuantity ? sharedQuantity : source.quantity,
+      };
+      return [...current.slice(0, index + 1), copied, ...current.slice(index + 1)];
+    });
+  };
+
+  const toggleSharedValue = (key: "quantity" | "unitPrice", enabled: boolean) => {
+    if (enabled && !sharedSnapshot) setSharedSnapshot(tripRows.map((row) => ({ ...row })));
+    const value = key === "quantity" ? sharedQuantity || tripRows[0]?.quantity || "" : sharedPrice;
+    if (key === "quantity") {
+      setSameQuantity(enabled);
+      if (enabled) setSharedQuantity(value);
+    } else {
+      setSamePrice(enabled);
+    }
+    if (enabled) setTripRows((current) => current.map((row) => ({ ...row, [key]: value })));
+  };
+
+  const updateSharedValue = (key: "quantity" | "unitPrice", value: string) => {
+    if (key === "quantity") setSharedQuantity(value);
+    else setSharedPrice(value);
+    setTripRows((current) => current.map((row) => ({ ...row, [key]: value })));
+  };
+
+  const restoreSharedValues = () => {
+    if (!sharedSnapshot) return;
+    setTripRows((current) => current.map((row) => {
+      const previous = sharedSnapshot.find((snapshot) => snapshot.id === row.id);
+      return previous ? { ...row, quantity: previous.quantity, unitPrice: previous.unitPrice } : row;
+    }));
+    setSameQuantity(false);
+    setSamePrice(false);
+    setSharedSnapshot(null);
   };
 
   const sortTripsByDate = () => {
@@ -1055,7 +1250,7 @@ function FuelTransportInvoiceDialog({
       [...current].sort((a, b) => {
         const dateSort = a.date.localeCompare(b.date);
         if (dateSort) return dateSort;
-        return a.label.localeCompare(b.label, "th");
+        return a.label.localeCompare(b.label, "th", { numeric: true });
       }),
     );
   };
@@ -1101,17 +1296,41 @@ function FuelTransportInvoiceDialog({
     setCarryoverRows((current) => current.filter((row) => row.id !== rowId));
   };
 
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (submissionLock.current) return;
+    if (!validTrips || !event.currentTarget.reportValidity()) {
+      setSubmitError("กรอกวันที่ จำนวนลิตร และบาทต่อลิตรให้ครบทุกเที่ยว");
+      return;
+    }
+    submissionLock.current = true;
+    setSubmitting(true);
+    setSubmitError("");
+    try {
+      const ok = await onSubmit(event);
+      if (!ok) setSubmitError("ยังบันทึกไม่สำเร็จ กรุณาตรวจสอบข้อมูลแล้วลองอีกครั้ง");
+    } catch {
+      setSubmitError("บันทึกไม่สำเร็จ กรุณาลองอีกครั้ง");
+    } finally {
+      submissionLock.current = false;
+      setSubmitting(false);
+    }
+  };
+
   return (
-    <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-5xl">
+    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-5xl" showCloseButton={!submitting}
+      onEscapeKeyDown={(event) => { if (submitting) event.preventDefault(); }}
+      onPointerDownOutside={(event) => { if (submitting) event.preventDefault(); }}>
       <DialogHeader>
         <DialogTitle>ออกใบแจ้งหนี้ค่าขนส่งน้ำมัน</DialogTitle>
-        <DialogDescription>กรอกลิตรและบาทต่อลิตร ระบบจะเรียงตามวันที่ตอนบันทึก</DialogDescription>
+        <DialogDescription>ตั้งค่าร่วมกันทุกเที่ยว หรือกรอกแยกแต่ละเที่ยว แล้วตรวจยอดก่อนออกใบแจ้งหนี้</DialogDescription>
       </DialogHeader>
-      <form onSubmit={onSubmit} className="grid gap-4">
+      <form onSubmit={handleSubmit} className="grid gap-4" aria-busy={submitting}>
         <input type="hidden" name="billingCycleId" value={activeCycle.id} />
         <input type="hidden" name="type" value="fuel_transport" />
         <input type="hidden" name="itemsJson" value={itemsJson} />
         <input type="hidden" name="carryoversJson" value={carryoversJson} />
+        <fieldset disabled={submitting} className="grid min-w-0 gap-5">
         <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_12rem]">
           <div className="grid min-w-0 gap-2">
             <Label>ผู้ถูกเรียกเก็บ</Label>
@@ -1158,30 +1377,58 @@ function FuelTransportInvoiceDialog({
             />
           </div>
         </div>
-        <div className="grid gap-3">
-          <div className="flex items-center justify-between gap-3">
-            <Label>รายการรายวัน</Label>
-            <div className="flex gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={sortTripsByDate}>
-                เรียงตามวันที่
-              </Button>
-              <Button type="button" variant="outline" size="sm" onClick={addTripRow}>
-                <Plus className="size-4" />
-                เพิ่มรายการ
-              </Button>
+        <div className="grid gap-3 rounded-2xl border border-border/70 bg-muted/40 p-4">
+          <div>
+            <h4 className="text-sm font-semibold">ตั้งค่าครั้งเดียวทุกเที่ยว</h4>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">ใช้กับเที่ยวที่มีอยู่และเที่ยวที่เพิ่มใหม่ ปิดตัวเลือกเพื่อแก้แต่ละเที่ยวแยกกัน</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 rounded-xl bg-background/80 p-3">
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={sameQuantity} onChange={(event) => toggleSharedValue("quantity", event.target.checked)} className="size-4 accent-primary" />
+                จำนวนลิตรเท่ากันทุกเที่ยว
+              </label>
+              {sameQuantity ? <div className="grid gap-2">
+                <Label htmlFor="sharedFuelQuantity">จำนวนลิตรต่อเที่ยว</Label>
+                <Input id="sharedFuelQuantity" type="number" min="1" step="1" required value={sharedQuantity} onChange={(event) => updateSharedValue("quantity", event.target.value)} inputMode="numeric" placeholder="เช่น 30000" />
+              </div> : null}
+            </div>
+            <div className="grid gap-3 rounded-xl bg-background/80 p-3">
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={samePrice} onChange={(event) => toggleSharedValue("unitPrice", event.target.checked)} className="size-4 accent-primary" />
+                ราคาเท่ากันทุกเที่ยว
+              </label>
+              {samePrice ? <div className="grid gap-2">
+                <Label htmlFor="sharedFuelPrice">บาทต่อลิตรทุกเที่ยว</Label>
+                <Input id="sharedFuelPrice" type="number" min="0.01" step="0.01" required value={sharedPrice} onChange={(event) => updateSharedValue("unitPrice", event.target.value)} inputMode="decimal" />
+              </div> : null}
             </div>
           </div>
-          <div className="grid gap-3 max-h-[34vh] overflow-y-auto pr-1">
+          {sharedSnapshot ? <div className="grid gap-1 sm:flex sm:items-center sm:justify-between sm:gap-3">
+            <p className="text-xs text-muted-foreground">คืนค่าลิตรและราคาของเที่ยวที่มีอยู่ก่อนเปิดใช้ร่วมกันได้</p>
+            <Button type="button" variant="ghost" size="sm" onClick={restoreSharedValues} className="justify-self-start">
+              <Undo2 className="size-4" /> คืนค่าเดิม
+            </Button>
+          </div> : null}
+        </div>
+
+        <div className="grid gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Label>รายการรายวัน <span className="text-muted-foreground">{tripRows.length} เที่ยว</span></Label>
+            <Button type="button" variant="ghost" size="sm" onClick={sortTripsByDate} className="shrink-0">เรียงตามวันที่</Button>
+          </div>
+          <div className="grid gap-3">
             {tripRows.map((row, index) => (
               <div
                 key={row.id}
-                className="grid gap-3 rounded-md border p-3 lg:grid-cols-[9rem_minmax(0,1fr)_8rem_8rem_8rem_6.5rem]"
+                className="grid min-w-0 gap-3 rounded-2xl border border-border/70 p-3 sm:grid-cols-2 lg:grid-cols-[9rem_minmax(0,1fr)_7rem_7rem_7rem_8.5rem]"
               >
                 <div className="grid gap-2">
                   <Label htmlFor={`fuelTripDate-${row.id}`}>วันที่วิ่ง</Label>
                   <Input
                     id={`fuelTripDate-${row.id}`}
                     type="date"
+                    required
                     value={row.date}
                     onChange={(event) =>
                       updateTripRow(row.id, "date", event.target.value)
@@ -1206,6 +1453,10 @@ function FuelTransportInvoiceDialog({
                     type="number"
                     min="1"
                     step="1"
+                    required
+                    readOnly={sameQuantity}
+                    inputMode="numeric"
+                    className={cn(sameQuantity && "bg-muted/50 text-muted-foreground")}
                     value={row.quantity}
                     onChange={(event) =>
                       updateTripRow(row.id, "quantity", event.target.value)
@@ -1217,8 +1468,12 @@ function FuelTransportInvoiceDialog({
                   <Input
                     id={`fuelTripPrice-${row.id}`}
                     type="number"
-                    min="0"
+                    min="0.01"
                     step="0.01"
+                    required
+                    readOnly={samePrice}
+                    inputMode="decimal"
+                    className={cn(samePrice && "bg-muted/50 text-muted-foreground")}
                     value={row.unitPrice}
                     onChange={(event) =>
                       updateTripRow(row.id, "unitPrice", event.target.value)
@@ -1230,7 +1485,18 @@ function FuelTransportInvoiceDialog({
                   value={formatCurrency((Number(row.quantity) || 0) * (Number(row.unitPrice) || 0))}
                   className="pt-1 font-mono text-[var(--font-mono)]"
                 />
-                <div className="mt-6 flex gap-1">
+                <div className="flex items-end gap-1 lg:pt-6">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-8"
+                    title="คัดลอกเที่ยว"
+                    onClick={() => copyTripRow(row.id)}
+                  >
+                    <Copy className="size-4" />
+                    <span className="sr-only">คัดลอกเที่ยว {index + 1}</span>
+                  </Button>
                   <Button
                     type="button"
                     variant="ghost"
@@ -1268,18 +1534,24 @@ function FuelTransportInvoiceDialog({
               </div>
             ))}
           </div>
-          <div className="flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2 text-sm font-semibold">
-            <span className="text-muted-foreground font-normal">ยอดเดือนนี้ก่อน VAT</span>
-            <span className="font-mono text-foreground">{formatCurrency(tripSubtotal)}</span>
+          <div className="grid gap-2 rounded-xl bg-muted/40 p-3 sm:grid-cols-[minmax(0,1fr)_6rem_auto] sm:items-end">
+            <p className="text-xs leading-relaxed text-muted-foreground">เที่ยวใหม่ใช้วันที่ล่าสุดและค่าลิตร/ราคาของเที่ยวก่อนหน้า</p>
+            <div className="grid gap-2">
+              <Label htmlFor="fuelTripsToAdd">จำนวนเที่ยว (1–31)</Label>
+              <Input id="fuelTripsToAdd" type="text" inputMode="numeric" maxLength={2} value={tripsToAdd} onChange={(event) => setTripsToAdd(event.target.value)} />
+            </div>
+            <Button type="button" variant="outline" onClick={addTripRows} disabled={!validAddCount} className="w-full">
+              <Plus className="size-4" /> เพิ่ม {validAddCount ? addCount : ""} เที่ยว
+            </Button>
           </div>
         </div>
 
-        <div className="grid gap-3 rounded-md border border-border p-3">
-          <div className="flex items-center justify-between gap-3">
+        <div className="grid gap-3 rounded-2xl border border-border/70 p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <Label>ยอดค้างเก่า</Label>
               <p className="mt-1 text-xs text-muted-foreground">
-                ระบบดึงใบค่าน้ำมันเก่าที่ยังค้างของลูกค้าคนนี้มาให้
+                ยอดจากใบเดิมแสดงไว้อ้างอิงและชำระตามใบเดิม ยอดค้างที่เพิ่มเองเลือกนำมารวมได้
               </p>
             </div>
             <Button type="button" variant="outline" size="sm" onClick={addCarryoverRow}>
@@ -1296,8 +1568,8 @@ function FuelTransportInvoiceDialog({
               >
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="include">รวมในยอดต้องจ่าย</SelectItem>
-                  <SelectItem value="display">แสดงแยกไว้เฉย ๆ</SelectItem>
+                  <SelectItem value="include">รวมยอดที่เพิ่มเอง</SelectItem>
+                  <SelectItem value="display">แสดงอ้างอิง</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -1312,7 +1584,7 @@ function FuelTransportInvoiceDialog({
               {carryoverRows.map((row, index) => (
                 <div
                   key={row.id}
-                  className="grid gap-2 rounded-md border border-border/80 p-2 lg:grid-cols-[minmax(0,1fr)_9rem_7rem_7rem_7rem_2.5rem]"
+                  className="grid min-w-0 gap-2 rounded-xl border border-border/70 p-3 lg:grid-cols-[minmax(0,1fr)_9rem_7rem_7rem_7rem_2.5rem]"
                 >
                   <Input
                     value={row.label}
@@ -1367,25 +1639,22 @@ function FuelTransportInvoiceDialog({
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field
-            label="ส่วนลด"
-            name="discount"
-            type="number"
-            step="0.01"
-            defaultValue="0"
-          />
+          <div className="grid gap-2">
+            <Label htmlFor="fuelDiscount">ส่วนลด</Label>
+            <Input id="fuelDiscount" name="discount" type="number" min="0" step="0.01" required value={discount} onChange={(event) => setDiscount(event.target.value)} inputMode="decimal" />
+          </div>
           <div className="grid gap-2">
             <Label>VAT</Label>
             <Select
-              key={`${tenantId}-fuel-vat`}
               name="vatEnabled"
-              defaultValue={tenant?.vatEnabled ?? true ? "yes" : "no"}
+              value={vatEnabled}
+              onValueChange={setVatEnabled}
             >
               <SelectTrigger className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="yes">คิด VAT</SelectItem>
+                <SelectItem value="yes">คิด VAT {formatNumber(vatRate)}%</SelectItem>
                 <SelectItem value="no">ไม่คิด VAT</SelectItem>
               </SelectContent>
             </Select>
@@ -1396,9 +1665,27 @@ function FuelTransportInvoiceDialog({
           name="description"
           defaultValue={`ค่าขนส่งน้ำมัน ${activeCycle.label}`}
         />
-        <Button type="submit" disabled={!data.tenants.length || !issuerProfileId} className="w-full">
-          ออกใบแจ้งหนี้
+        <div className="grid gap-3 rounded-2xl bg-muted/40 p-4" aria-live="polite" aria-atomic="true">
+          <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+            <Info label="จำนวนเที่ยว" value={`${tripRows.length} เที่ยว`} />
+            <Info label="ลิตรรวม" value={`${formatNumber(totalLiters)} ลิตร`} />
+            <Info label="ก่อน VAT / ส่วนลด" value={formatCurrency(tripSubtotal)} />
+            <Info label={`VAT ${formatNumber(vatRate)}%`} value={formatCurrency(vatAmount)} />
+          </div>
+          <div className="grid grid-cols-2 gap-3 border-t border-border/70 pt-3 text-sm">
+            <Info label="ส่วนลด" value={formatCurrency(Math.max(Number(discount) || 0, 0))} />
+            <Info label="ยอดค้างที่นำมารวม" value={formatCurrency(includedCarryoverTotal)} />
+          </div>
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-border/70 pt-3">
+            <span className="text-sm font-medium">ยอดสุทธิ</span>
+            <span className="text-xl font-semibold tracking-tight text-primary tabular-nums">{formatCurrency(grandTotal)}</span>
+          </div>
+        </div>
+        {submitError ? <p className="text-sm text-destructive" role="alert">{submitError}</p> : null}
+        <Button type="submit" disabled={!data.tenants.length || !issuerProfileId || submitting} className="w-full">
+          {submitting ? <><LoaderCircle className="size-4 animate-spin" /> กำลังบันทึก…</> : "ออกใบแจ้งหนี้"}
         </Button>
+        </fieldset>
       </form>
     </DialogContent>
   );

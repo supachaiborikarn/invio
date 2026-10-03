@@ -2,6 +2,7 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { formatInvoiceType, formatDate as formatBillingDate } from "@/lib/billing";
 import type {
@@ -12,7 +13,6 @@ import type {
   InvoiceItem,
   InvoiceType,
   Payment,
-  RentalUnit,
   Tenant,
 } from "@/lib/types";
 
@@ -250,7 +250,7 @@ export function createFuelTripRow(
 export function normalizeFuelTripRows(rows: FuelTripFormRow[]): FuelTripPayloadItem[] {
   return rows
     .map((row, index) => {
-      const quantity = Math.max(Math.round(Number(row.quantity) || 0), 0);
+      const quantity = Number(String(row.quantity).replace(/,/g, "")) || 0;
       const unitPrice = Number(String(row.unitPrice).replace(/,/g, "")) || 0;
 
       return {
@@ -259,11 +259,6 @@ export function normalizeFuelTripRows(rows: FuelTripFormRow[]): FuelTripPayloadI
         quantity,
         unitPrice,
       };
-    })
-    .sort((a, b) => {
-      const dateSort = a.date.localeCompare(b.date);
-      if (dateSort) return dateSort;
-      return a.label.localeCompare(b.label, "th");
     });
 }
 
@@ -307,7 +302,7 @@ export function normalizeFuelCarryoverRows(
       quantity,
       unitPrice,
       amount,
-      includedInTotal,
+      includedInTotal: row.sourceInvoiceId ? false : includedInTotal,
     };
   }).filter((row) => row.amount > 0);
 }
@@ -337,7 +332,9 @@ export function normalizeInvoiceEditRows(
     itemId: row.itemId,
     type: row.type,
     description: row.description.trim(),
-    quantity: Math.max(Math.round(Number(row.quantity) || 1), 1),
+    quantity: row.type === "fuel_transport"
+      ? Number(String(row.quantity).replace(/,/g, "")) || 0
+      : Math.max(Math.round(Number(row.quantity) || 1), 1),
     unitPrice: Number(String(row.unitPrice).replace(/,/g, "")) || 0,
     meterReadingId: row.meterReadingId,
     serviceDate: row.serviceDate,
@@ -354,6 +351,15 @@ export function invoiceEditItemsFromJson(value: string): InvoiceItem[] {
 
     if (!Array.isArray(rows)) return [];
 
+    if (rows.some((row) => row.type === "fuel_transport" && (
+      !row.description?.trim() ||
+      !Number.isSafeInteger(Number(row.quantity)) ||
+      Number(row.quantity) <= 0 ||
+      !Number.isFinite(Number(row.unitPrice)) ||
+      Number(row.unitPrice) <= 0 ||
+      (row.serviceDate !== undefined && Number.isNaN(new Date(row.serviceDate).getTime()))
+    ))) return [];
+
     return rows
       .map((row): InvoiceItem | null => {
         const description = row.description?.trim();
@@ -364,13 +370,16 @@ export function invoiceEditItemsFromJson(value: string): InvoiceItem[] {
         if (!description || unitPrice <= 0) return null;
 
         return {
-          id: createId("item"),
+          id: row.itemId || createId("item"),
           type,
           description,
           quantity,
           unitPrice,
           amount: quantity * unitPrice,
           meterReadingId: row.meterReadingId,
+          serviceDate: row.serviceDate,
+          tripLabel: row.tripLabel,
+          displayOrder: row.displayOrder,
         };
       })
       .filter((item): item is InvoiceItem => Boolean(item));
@@ -391,17 +400,20 @@ export function fuelTripItemsFromJson(value: string): InvoiceItem[] {
   try {
     const rows = JSON.parse(value) as FuelTripPayloadItem[];
 
-    if (!Array.isArray(rows)) return [];
+    if (!Array.isArray(rows) || !rows.length) return [];
+    if (rows.some((row) =>
+      !row ||
+      !isValidFuelTripDate(row.date) ||
+      !Number.isSafeInteger(Number(row.quantity)) ||
+      Number(row.quantity) <= 0 ||
+      !Number.isFinite(Number(row.unitPrice)) ||
+      Number(row.unitPrice) <= 0
+    )) return [];
 
     return rows
-      .sort((a, b) => {
-        const dateSort = a.date.localeCompare(b.date);
-        if (dateSort) return dateSort;
-        return a.label.localeCompare(b.label, "th");
-      })
       .map((row, index): InvoiceItem => {
-        const quantity = Math.max(Math.round(Number(row.quantity) || 0), 0);
-        const unitPrice = Number(row.unitPrice) || 0;
+        const quantity = Number(row.quantity);
+        const unitPrice = Number(row.unitPrice);
         const tripLabel = row.label?.trim() || `รอบวิ่ง ${index + 1}`;
         const tripDate = row.date ? formatBillingDate(row.date) : "";
 
@@ -418,11 +430,16 @@ export function fuelTripItemsFromJson(value: string): InvoiceItem[] {
           tripLabel,
           displayOrder: index,
         };
-      })
-      .filter((item) => item.quantity > 0 && item.unitPrice > 0);
+      });
   } catch {
     return [];
   }
+}
+
+function isValidFuelTripDate(value: string) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 export function fuelCarryoversFromJson(value: string): InvoiceCarryover[] {
@@ -447,7 +464,7 @@ export function fuelCarryoversFromJson(value: string): InvoiceCarryover[] {
           quantity: Math.max(Math.round(Number(row.quantity) || 0), 0),
           unitPrice: Number(row.unitPrice) || 0,
           amount,
-          includedInTotal: Boolean(row.includedInTotal),
+          includedInTotal: row.sourceInvoiceId ? false : Boolean(row.includedInTotal),
           displayOrder: index,
         };
       })
@@ -458,7 +475,7 @@ export function fuelCarryoversFromJson(value: string): InvoiceCarryover[] {
 }
 
 export function today() {
-  return new Date().toISOString().slice(0, 10);
+  return dateInputValue(new Date());
 }
 
 export function dateInputValue(value: Date | string) {
@@ -524,7 +541,7 @@ export function invoiceTypeBadge(type: Invoice["type"]) {
 
 export function EmptyState({ label }: { label: string }) {
   return (
-    <div className="flex min-h-28 items-center justify-center border border-dashed border-border bg-muted/30 px-4 text-sm text-muted-foreground">
+    <div className="flex min-h-28 items-center justify-center rounded-xl border border-dashed border-border bg-muted/30 px-4 text-sm text-muted-foreground">
       {label}
     </div>
   );
@@ -552,7 +569,7 @@ export function Field({
       <label htmlFor={name} className="text-sm font-medium">
         {label}
       </label>
-      <input
+      <Input
         id={name}
         name={name}
         type={type}
@@ -560,7 +577,6 @@ export function Field({
         placeholder={placeholder}
         step={step}
         required={required}
-        className="flex h-9 w-full border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
       />
     </div>
   );
