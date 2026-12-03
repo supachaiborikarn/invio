@@ -155,12 +155,47 @@ function requireDatabase(): ActionResult | null {
   };
 }
 
+function parseCalendarDate(value: string): Date | null {
+  const parsed = z.iso.date().safeParse(value);
+  if (!parsed.success) return null;
+  return new Date(`${parsed.data}T00:00:00.000Z`);
+}
+
 function invoicePrefixFromDate(value: Date) {
-  return `INV-${value.getFullYear() + 543}${String(value.getMonth() + 1).padStart(2, "0")}`;
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Bangkok",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(value);
+  const year = Number(
+    parts.find((part) => part.type === "year")?.value ?? value.getFullYear(),
+  );
+  const month =
+    parts.find((part) => part.type === "month")?.value ??
+    String(value.getMonth() + 1).padStart(2, "0");
+
+  return `INV-${year + 543}${month}`;
 }
 
 function receiptPrefixFromDate(value: Date) {
   return `RCPT-${value.getFullYear() + 543}${String(value.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function composeRentDescription(description: string, rentalPeriod: string): string {
+  const trimmedDescription = description.trim();
+  const period = rentalPeriod.trim();
+
+  if (!period) return trimmedDescription;
+  if (!trimmedDescription) {
+    return /^รอบ/.test(period)
+      ? `ค่าเช่าพื้นที่ ${period}`
+      : `ค่าเช่าพื้นที่ รอบ ${period}`;
+  }
+  if (trimmedDescription.includes(period)) return trimmedDescription;
+
+  const [firstLine, ...restLines] = trimmedDescription.split("\n");
+  const suffix = /^รอบ/.test(period) ? ` ${period}` : ` รอบ ${period}`;
+  return [`${firstLine}${suffix}`, ...restLines].join("\n");
 }
 
 function toDateValue(value: string) {
@@ -389,6 +424,21 @@ function parseEditableInvoiceItems(
     return {
       ok: false,
       message: `รายการที่ ${invalidFuelIndex + 1}: กรอกรายละเอียด จำนวนลิตร และบาทต่อลิตรให้ครบ`,
+    };
+  }
+
+  const invalidRowIndex = parsed.data.findIndex((item) =>
+    !item.description.trim() ||
+    !Number.isSafeInteger(item.quantity) ||
+    item.quantity <= 0 ||
+    !Number.isFinite(item.unitPrice) ||
+    item.unitPrice <= 0 ||
+    (item.serviceDate !== undefined && Number.isNaN(new Date(item.serviceDate).getTime())),
+  );
+  if (invalidRowIndex >= 0) {
+    return {
+      ok: false,
+      message: `รายการที่ ${invalidRowIndex + 1}: กรอกรายละเอียด จำนวน และราคาให้ครบถ้วน`,
     };
   }
 
@@ -1149,7 +1199,10 @@ export async function createInvoiceForUnitAction(
     numberValue(formData, "unitPrice") || numberValue(formData, "rentAmount");
   const discount = numberValue(formData, "discount");
   const vatEnabled = booleanValue(formData, "vatEnabled");
+  const issueDateInput = textValue(formData, "issueDate");
   const dueDate = textValue(formData, "dueDate");
+  const rentalPeriod = textValue(formData, "rentalPeriod");
+  const notesInput = textValue(formData, "notes");
   const itemsJson = textValue(formData, "itemsJson");
   const carryoversJson = textValue(formData, "carryoversJson");
   const requestedIssuerProfileId = textValue(formData, "issuerProfileId");
@@ -1201,11 +1254,27 @@ export async function createInvoiceForUnitAction(
   if (
     !tenantId ||
     !billingCycleId ||
-    !description ||
+    (!description && !itemsJson) ||
     !dueDate ||
     (type === "rent" && !unitId)
   ) {
     return { ok: false, message: "ข้อมูลใบแจ้งหนี้ไม่ครบ" };
+  }
+
+  if (!Number.isFinite(discount) || discount < 0) {
+    return { ok: false, message: "ส่วนลดไม่ถูกต้อง" };
+  }
+
+  const issueDateValue = issueDateInput
+    ? parseCalendarDate(issueDateInput)
+    : new Date();
+  if (!issueDateValue) {
+    return { ok: false, message: "วันที่ออกบิลไม่ถูกต้อง" };
+  }
+
+  const dueDateValue = parseCalendarDate(dueDate);
+  if (!dueDateValue) {
+    return { ok: false, message: "วันครบกำหนดไม่ถูกต้อง" };
   }
 
   let items: InvoiceItem[];
@@ -1219,16 +1288,24 @@ export async function createInvoiceForUnitAction(
     const parsedCarryovers = parseFuelCarryovers(carryoversJson);
     if (!parsedCarryovers.ok) return parsedCarryovers;
     carryovers = parsedCarryovers.carryovers;
+  } else if (itemsJson) {
+    const parsedItems = parseEditableInvoiceItems(itemsJson);
+    if (!parsedItems.ok) return parsedItems;
+    items = parsedItems.items;
   } else {
-    if (unitPrice <= 0) {
+    if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
       return { ok: false, message: "ข้อมูลใบแจ้งหนี้ไม่ครบ" };
     }
+
+    const itemDescription = type === "rent"
+      ? composeRentDescription(description, rentalPeriod)
+      : description;
 
     items = [
       {
         id: "new",
         type,
-        description,
+        description: itemDescription,
         quantity,
         unitPrice,
         amount: quantity * unitPrice,
@@ -1246,7 +1323,7 @@ export async function createInvoiceForUnitAction(
     carryovers,
   );
   const invoiceNo = nextRunningNo(
-    invoicePrefixFromDate(new Date()),
+    invoicePrefixFromDate(issueDateValue),
     Number(
       (
         await db
@@ -1266,17 +1343,17 @@ export async function createInvoiceForUnitAction(
       issuerProfileId: issuerProfile.id,
       invoiceNo,
       type,
-      issueDate: new Date(),
-      dueDate: new Date(dueDate),
+      issueDate: issueDateValue,
+      dueDate: dueDateValue,
       subtotalSatang: toSatang(totals.subtotal),
       discountSatang: toSatang(totals.discount),
-      vatRateBasisPoints: totals.vatRate * 100,
+      vatRateBasisPoints: Math.round(totals.vatRate * 100),
       vatEnabled,
       vatAmountSatang: toSatang(totals.vatAmount),
       totalSatang: toSatang(totals.total),
       balanceSatang: toSatang(totals.balance),
       status: "issued",
-      notes: type === "fuel_transport" ? description : "",
+      notes: notesInput || (type === "fuel_transport" ? description : ""),
     })
     .returning({ id: invoices.id });
 
@@ -1327,6 +1404,7 @@ export async function updateInvoiceAction(
 
   const invoiceId = textValue(formData, "invoiceId");
   const tenantId = textValue(formData, "tenantId");
+  const issueDateInput = textValue(formData, "issueDate");
   const dueDate = textValue(formData, "dueDate");
   const discount = numberValue(formData, "discount");
   const vatEnabled = booleanValue(formData, "vatEnabled");
@@ -1340,6 +1418,22 @@ export async function updateInvoiceAction(
 
   if (!invoiceId || !tenantId || !dueDate) {
     return { ok: false, message: "ข้อมูลใบแจ้งหนี้ไม่ครบ" };
+  }
+
+  if (!Number.isFinite(discount) || discount < 0) {
+    return { ok: false, message: "ส่วนลดไม่ถูกต้อง" };
+  }
+
+  const parsedIssueDate = issueDateInput
+    ? parseCalendarDate(issueDateInput)
+    : null;
+  if (issueDateInput && !parsedIssueDate) {
+    return { ok: false, message: "วันที่ออกบิลไม่ถูกต้อง" };
+  }
+
+  const newDueDate = parseCalendarDate(dueDate);
+  if (!newDueDate) {
+    return { ok: false, message: "วันครบกำหนดไม่ถูกต้อง" };
   }
 
   if (!parsedItems.ok) return parsedItems;
@@ -1434,7 +1528,6 @@ export async function updateInvoiceAction(
       : existingCarryoverValues;
   const totalsWithCarryovers = addCarryoversToTotals(totals, nextCarryovers);
   const paid = invoice.paidSatang / 100;
-  const newDueDate = toDateValue(dueDate);
   const status = deriveInvoiceStatus({
     total: totalsWithCarryovers.total,
     paid,
@@ -1449,10 +1542,11 @@ export async function updateInvoiceAction(
       tenantId,
       issuerProfileId: nextIssuerProfileId,
       type: nextType,
+      issueDate: parsedIssueDate ?? invoice.issueDate,
       dueDate: newDueDate,
       subtotalSatang: toSatang(totalsWithCarryovers.subtotal),
       discountSatang: toSatang(totalsWithCarryovers.discount),
-      vatRateBasisPoints: totalsWithCarryovers.vatRate * 100,
+      vatRateBasisPoints: Math.round(totalsWithCarryovers.vatRate * 100),
       vatEnabled,
       vatAmountSatang: toSatang(totalsWithCarryovers.vatAmount),
       totalSatang: toSatang(totalsWithCarryovers.total),

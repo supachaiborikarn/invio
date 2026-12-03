@@ -97,6 +97,7 @@ import {
   createId,
   field,
   amountField,
+  composeRentDescription,
   fuelCarryoversFromJson,
   fuelTripItemsFromJson,
   invoiceEditItemsFromJson,
@@ -368,10 +369,7 @@ export function BillingWorkspace({
       invoiceType === "rent"
         ? amountField(form, "rentAmount") || unit?.rentAmount || 0
         : amountField(form, "unitPrice");
-    const fuelTripItems =
-      invoiceType === "fuel_transport"
-        ? fuelTripItemsFromJson(field(form, "itemsJson"))
-        : [];
+    const itemsJsonValue = field(form, "itemsJson");
     const carryovers =
       invoiceType === "fuel_transport"
         ? fuelCarryoversFromJson(field(form, "carryoversJson"))
@@ -383,26 +381,59 @@ export function BillingWorkspace({
       .filter((item) => item.includedInTotal)
       .reduce((sum, item) => sum + item.amount, 0);
 
-    if (
-      !tenantId ||
-      !tenant ||
-      (invoiceType === "rent" && unitPrice <= 0) ||
-      (invoiceType === "fuel_transport" && !fuelTripItems.length)
-    ) {
+    const items: InvoiceItem[] =
+      invoiceType === "fuel_transport"
+        ? fuelTripItemsFromJson(itemsJsonValue)
+        : itemsJsonValue
+          ? invoiceEditItemsFromJson(itemsJsonValue)
+          : unitPrice > 0
+            ? [
+                {
+                  id: createId("item"),
+                  type: invoiceType,
+                  description:
+                    invoiceType === "rent"
+                      ? composeRentDescription(
+                          field(form, "description") ||
+                            `ค่าเช่าพื้นที่ ${unit?.code ?? ""}`,
+                          field(form, "rentalPeriod"),
+                        )
+                      : field(form, "description") ||
+                        `ค่าเช่าพื้นที่ ${unit?.code ?? ""}`,
+                  quantity: 1,
+                  unitPrice,
+                  amount: unitPrice,
+                },
+              ]
+            : [];
+
+    if (!tenantId || !tenant || !items.length) {
       return false;
     }
 
-    const rentItem: InvoiceItem = {
-      id: createId("item"),
-      type: invoiceType,
-      description:
-        field(form, "description") ||
-        `ค่าเช่าพื้นที่ ${unit?.code ?? ""}`,
-      quantity: 1,
-      unitPrice,
-      amount: unitPrice,
-    };
-    const items = invoiceType === "fuel_transport" ? fuelTripItems : [rentItem];
+    const issueDate = field(form, "issueDate") || today();
+    const parsedIssueDate = new Date(
+      /^\d{4}-\d{2}-\d{2}$/.test(issueDate)
+        ? `${issueDate}T00:00:00.000Z`
+        : issueDate,
+    );
+    const issueRef = Number.isNaN(parsedIssueDate.getTime())
+      ? new Date()
+      : parsedIssueDate;
+    const prefixParts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Bangkok",
+      year: "numeric",
+      month: "2-digit",
+    }).formatToParts(issueRef);
+    const issueYear = Number(
+      prefixParts.find((part) => part.type === "year")?.value ??
+        issueRef.getFullYear(),
+    );
+    const issueMonth =
+      prefixParts.find((part) => part.type === "month")?.value ??
+      String(issueRef.getMonth() + 1).padStart(2, "0");
+    const issuePrefix = `INV-${issueYear + 543}${issueMonth}`;
+
     const totalsForInvoice = calculateInvoiceTotals({
       items,
       discount: amountField(form, "discount"),
@@ -419,19 +450,16 @@ export function BillingWorkspace({
       tenantId,
       cycleId: activeCycle.id,
       issuerProfileId: issuerProfile?.id,
-      invoiceNo: nextRunningNo("INV-256905", data.invoices.length),
+      invoiceNo: nextRunningNo(issuePrefix, data.invoices.length),
       type: invoiceType,
-      issueDate: today(),
+      issueDate,
       dueDate: field(form, "dueDate") || activeCycle.dueDate,
       items,
       vatEnabled: field(form, "vatEnabled") === "yes",
       status: "issued",
       notes:
-        invoiceType === "fuel_transport"
-          ? field(form, "description")
-          : tenant
-            ? `ผู้เช่า ${tenant.name}`
-            : "",
+        field(form, "notes") ||
+        (invoiceType === "fuel_transport" ? field(form, "description") : ""),
       ...totalsWithCarryover,
       carryovers,
     };
@@ -474,6 +502,7 @@ export function BillingWorkspace({
             .filter((row) => row.includedInTotal)
             .reduce((sum, row) => sum + row.amount, 0);
           const total = totalsForInvoice.total + includedCarryoverTotal;
+          const issueDate = field(formData, "issueDate") || invoice.issueDate;
           const dueDate = field(formData, "dueDate") || invoice.dueDate;
           const status = deriveInvoiceStatus({
             total,
@@ -486,6 +515,7 @@ export function BillingWorkspace({
             ...invoice,
             tenantId: field(formData, "tenantId") || invoice.tenantId,
             issuerProfileId: selectedIssuerProfile?.id,
+            issueDate,
             dueDate,
             items,
             type: inferInvoiceType(items, invoice.type),

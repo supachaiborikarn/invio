@@ -1,5 +1,6 @@
 "use client";
 
+import type { InputHTMLAttributes } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -351,14 +352,15 @@ export function invoiceEditItemsFromJson(value: string): InvoiceItem[] {
 
     if (!Array.isArray(rows)) return [];
 
-    if (rows.some((row) => row.type === "fuel_transport" && (
+    if (rows.some((row) =>
+      !row ||
       !row.description?.trim() ||
       !Number.isSafeInteger(Number(row.quantity)) ||
       Number(row.quantity) <= 0 ||
       !Number.isFinite(Number(row.unitPrice)) ||
       Number(row.unitPrice) <= 0 ||
       (row.serviceDate !== undefined && Number.isNaN(new Date(row.serviceDate).getTime()))
-    ))) return [];
+    )) return [];
 
     return rows
       .map((row): InvoiceItem | null => {
@@ -507,6 +509,66 @@ export function cycleLabel(value: Date) {
   }).format(value);
 }
 
+export function formatCycleShortRange(
+  cycle?: Pick<BillingCycle, "periodStart" | "periodEnd" | "label"> | null,
+): string {
+  if (!cycle?.periodStart || !cycle?.periodEnd) {
+    return cycle?.label ?? "";
+  }
+
+  const startDate = new Date(cycle.periodStart);
+  const endDate = new Date(cycle.periodEnd);
+  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+    return cycle.label ?? "";
+  }
+
+  const formatter = new Intl.DateTimeFormat("th-TH", {
+    timeZone: "Asia/Bangkok",
+    day: "numeric",
+    month: "short",
+    year: "2-digit",
+  });
+  const extractParts = (date: Date) => {
+    const parts = formatter.formatToParts(date);
+    return {
+      day: parts.find((part) => part.type === "day")?.value ?? "",
+      month: parts.find((part) => part.type === "month")?.value ?? "",
+      year: parts.find((part) => part.type === "year")?.value ?? "",
+    };
+  };
+
+  const start = extractParts(startDate);
+  const end = extractParts(endDate);
+
+  if (start.month === end.month && start.year === end.year) {
+    return `${start.day}-${end.day} ${end.month} ${end.year}`;
+  }
+  if (start.year === end.year) {
+    return `${start.day} ${start.month} - ${end.day} ${end.month} ${end.year}`;
+  }
+  return `${start.day} ${start.month} ${start.year} - ${end.day} ${end.month} ${end.year}`;
+}
+
+export function composeRentDescription(
+  description: string,
+  rentalPeriod: string,
+): string {
+  const trimmedDescription = description.trim();
+  const period = rentalPeriod.trim();
+
+  if (!period) return trimmedDescription;
+  if (!trimmedDescription) {
+    return /^รอบ/.test(period)
+      ? `ค่าเช่าพื้นที่ ${period}`
+      : `ค่าเช่าพื้นที่ รอบ ${period}`;
+  }
+  if (trimmedDescription.includes(period)) return trimmedDescription;
+
+  const [firstLine, ...restLines] = trimmedDescription.split("\n");
+  const suffix = /^รอบ/.test(period) ? ` ${period}` : ` รอบ ${period}`;
+  return [`${firstLine}${suffix}`, ...restLines].join("\n");
+}
+
 export function createId(prefix: string) {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
     return `${prefix}-${crypto.randomUUID()}`;
@@ -550,32 +612,41 @@ export function EmptyState({ label }: { label: string }) {
 export function Field({
   label,
   name,
+  id,
   type = "text",
   defaultValue = "",
   placeholder = "",
+  min,
   step,
+  inputMode,
   required = true,
 }: {
   label: string;
   name: string;
+  id?: string;
   type?: string;
   defaultValue?: string;
   placeholder?: string;
+  min?: string;
   step?: string;
+  inputMode?: InputHTMLAttributes<HTMLInputElement>["inputMode"];
   required?: boolean;
 }) {
+  const inputId = id ?? name;
   return (
     <div className="grid gap-2">
-      <label htmlFor={name} className="text-sm font-medium">
+      <label htmlFor={inputId} className="text-sm font-medium">
         {label}
       </label>
       <Input
-        id={name}
+        id={inputId}
         name={name}
         type={type}
         defaultValue={defaultValue}
         placeholder={placeholder}
+        min={min}
         step={step}
+        inputMode={inputMode}
         required={required}
       />
     </div>

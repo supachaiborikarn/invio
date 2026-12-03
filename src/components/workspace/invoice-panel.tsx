@@ -67,6 +67,10 @@ import {
   invoiceStatusBadge,
   invoiceTypeBadge,
   dateInputValue,
+  today,
+  formatCycleShortRange,
+  composeRentDescription,
+  createId,
   editableInvoiceTypes,
   createFuelCarryoverRow,
   createFuelTripRow,
@@ -282,6 +286,7 @@ export function InvoiceList({
               <TableHead>เลขที่</TableHead>
               <TableHead>ผู้เช่า</TableHead>
               <TableHead>ประเภท</TableHead>
+              <TableHead>วันที่ออก</TableHead>
               <TableHead>กำหนดชำระ</TableHead>
               <TableHead>สถานะ</TableHead>
               <TableHead className="text-right">ยอดรวม</TableHead>
@@ -300,6 +305,7 @@ export function InvoiceList({
                   </TableCell>
                   <TableCell className="font-medium">{tenant?.name ?? "-"}</TableCell>
                   <TableCell>{invoiceTypeBadge(invoice.type)}</TableCell>
+                  <TableCell>{formatDate(invoice.issueDate)}</TableCell>
                   <TableCell>{formatDate(invoice.dueDate)}</TableCell>
                   <TableCell>{invoiceStatusBadge(invoice.status)}</TableCell>
                   <TableCell className="text-right font-semibold font-mono text-[var(--font-mono)]">
@@ -378,6 +384,9 @@ export function InvoiceList({
                 </div>
               </CardHeader>
               <CardContent className="grid gap-3">
+                <p className="text-xs text-muted-foreground">
+                  ออกบิล {formatDate(invoice.issueDate)} · ครบกำหนด {formatDate(invoice.dueDate)}
+                </p>
                 <div className="grid grid-cols-2 gap-2 text-sm">
                   <Info label="ยอดรวม" value={formatCurrency(invoice.total)} className="font-mono text-[var(--font-mono)]" />
                   <Info label="ค้างชำระ" value={formatCurrency(invoice.balance)} className="font-mono text-[var(--font-mono)]" />
@@ -729,18 +738,29 @@ function InvoiceEditDialog({
               </Select>
             </div>
           </div>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field
+              id={`editInvoiceIssueDate-${invoice.id}`}
+              label="วันที่ออกบิล"
+              name="issueDate"
+              type="date"
+              defaultValue={dateInputValue(invoice.issueDate)}
+            />
+            <Field
+              id={`editInvoiceDueDate-${invoice.id}`}
               label="กำหนดชำระ"
               name="dueDate"
               type="date"
               defaultValue={dateInputValue(invoice.dueDate)}
             />
             <Field
+              id={`editInvoiceDiscount-${invoice.id}`}
               label="ส่วนลด"
               name="discount"
               type="number"
+              min="0"
               step="0.01"
+              inputMode="decimal"
               defaultValue={String(invoice.discount)}
             />
             <div className="grid gap-2">
@@ -821,9 +841,11 @@ function InvoiceEditDialog({
                   <Label htmlFor={`editInvoiceDescription-${row.id}`}>
                     รายละเอียด
                   </Label>
-                  <Input
+                  <Textarea
                     id={`editInvoiceDescription-${row.id}`}
                     required
+                    rows={2}
+                    className="min-h-[2.75rem]"
                     value={row.description}
                     placeholder={`รายการ ${index + 1}`}
                     onChange={(event) =>
@@ -853,6 +875,7 @@ function InvoiceEditDialog({
                     required
                     min="0.01"
                     step="0.01"
+                    inputMode="decimal"
                     value={row.unitPrice}
                     onChange={(event) =>
                       updateRow(row.id, "unitPrice", event.target.value)
@@ -949,99 +972,456 @@ function RentInvoiceDialog({
 }: {
   data: DashboardData;
   activeCycle: DashboardData["cycles"][number];
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => Promise<boolean>;
 }) {
-  const [unitId, setUnitId] = useState(data.units[0]?.id ?? "");
+  const initialUnit = data.units[0];
+  const initialTenant = initialUnit ? getTenant(data, initialUnit.tenantId) : undefined;
+  const [unitId, setUnitId] = useState(initialUnit?.id ?? "");
   const [issuerProfileId, setIssuerProfileId] = useState(
     getDefaultIssuerProfile(data)?.id ?? "",
   );
+  const [issueDate, setIssueDate] = useState(() => today());
+  const [dueDate, setDueDate] = useState(() => dateInputValue(activeCycle.dueDate));
+  const [rentalPeriod, setRentalPeriod] = useState(() =>
+    formatCycleShortRange(activeCycle),
+  );
+  const [rentAmount, setRentAmount] = useState(() =>
+    String(initialUnit?.rentAmount ?? 0),
+  );
+  const [discount, setDiscount] = useState("0");
+  const [vatEnabled, setVatEnabled] = useState(
+    initialTenant?.vatEnabled ?? true ? "yes" : "no",
+  );
+  const [description, setDescription] = useState(() =>
+    initialUnit ? `ค่าเช่าพื้นที่ ${initialUnit.code}` : "",
+  );
+  const [descriptionDirty, setDescriptionDirty] = useState(false);
+  const [extraItems, setExtraItems] = useState<
+    Array<{ id: string; description: string; quantity: string; unitPrice: string }>
+  >([]);
+  const [notes, setNotes] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const submissionLock = useRef(false);
+
   const unit = getUnit(data, unitId);
   const tenant = unit ? getTenant(data, unit.tenantId) : undefined;
   const issuerOptions = getSelectableIssuerProfiles(data, issuerProfileId);
 
+  const composedPrimaryDescription = composeRentDescription(
+    description,
+    rentalPeriod,
+  );
+  const primaryPrice = Number(String(rentAmount).replace(/,/g, "")) || 0;
+  const discountAmount = Math.max(
+    Number(String(discount).replace(/,/g, "")) || 0,
+    0,
+  );
+  const normalizedItems = useMemo(
+    () => [
+      {
+        type: "rent" as const,
+        description: composedPrimaryDescription,
+        quantity: 1,
+        unitPrice: primaryPrice,
+        displayOrder: 0,
+      },
+      ...extraItems.map((row, index) => ({
+        type: "rent" as const,
+        description: row.description.trim(),
+        quantity: Number(String(row.quantity).replace(/,/g, "")) || 0,
+        unitPrice: Number(String(row.unitPrice).replace(/,/g, "")) || 0,
+        displayOrder: index + 1,
+      })),
+    ],
+    [composedPrimaryDescription, primaryPrice, extraItems],
+  );
+  const itemsJson = JSON.stringify(normalizedItems);
+  const subtotal = normalizedItems.reduce(
+    (sum, item) => sum + item.quantity * item.unitPrice,
+    0,
+  );
+  const vatRate =
+    data.issuerProfiles.find((profile) => profile.id === issuerProfileId)?.vatRate ??
+    data.organization.vatRate;
+  const taxable = Math.max(subtotal - discountAmount, 0);
+  const vatAmount = vatEnabled === "yes" ? (taxable * vatRate) / 100 : 0;
+  const grandTotal = taxable + vatAmount;
+
+  const handleUnitChange = (nextUnitId: string) => {
+    const nextUnit = getUnit(data, nextUnitId);
+    const nextTenant = nextUnit ? getTenant(data, nextUnit.tenantId) : undefined;
+    setUnitId(nextUnitId);
+    setRentAmount(String(nextUnit?.rentAmount ?? 0));
+    setVatEnabled(nextTenant?.vatEnabled ?? true ? "yes" : "no");
+    if (!descriptionDirty) {
+      setDescription(nextUnit ? `ค่าเช่าพื้นที่ ${nextUnit.code}` : "");
+    }
+  };
+
+  const addExtraItem = () => {
+    setExtraItems((current) => [
+      ...current,
+      { id: createId("rent-extra"), description: "", quantity: "1", unitPrice: "" },
+    ]);
+  };
+
+  const updateExtraItem = (
+    rowId: string,
+    key: "description" | "quantity" | "unitPrice",
+    value: string,
+  ) => {
+    setExtraItems((current) =>
+      current.map((row) => (row.id === rowId ? { ...row, [key]: value } : row)),
+    );
+  };
+
+  const removeExtraItem = (rowId: string) => {
+    setExtraItems((current) => current.filter((row) => row.id !== rowId));
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (submissionLock.current) return;
+
+    const parsedDiscount = Number(String(discount).replace(/,/g, ""));
+    const validExtraItems = extraItems.every(
+      (row) =>
+        row.description.trim() &&
+        Number.isInteger(Number(row.quantity)) &&
+        Number(row.quantity) > 0 &&
+        Number.isFinite(Number(row.unitPrice)) &&
+        Number(row.unitPrice) > 0,
+    );
+
+    if (
+      !unitId ||
+      !tenant?.id ||
+      !issuerProfileId ||
+      !issueDate ||
+      !dueDate ||
+      !composedPrimaryDescription ||
+      !Number.isFinite(primaryPrice) ||
+      primaryPrice <= 0 ||
+      !Number.isFinite(parsedDiscount) ||
+      parsedDiscount < 0 ||
+      !validExtraItems ||
+      (typeof event.currentTarget.reportValidity === "function" &&
+        !event.currentTarget.reportValidity())
+    ) {
+      setSubmitError("กรอกข้อมูลพื้นที่ วันที่ รอบค่าเช่า รายละเอียด และยอดเงินให้ครบถ้วน");
+      return;
+    }
+
+    submissionLock.current = true;
+    setSubmitting(true);
+    setSubmitError("");
+    try {
+      const ok = await onSubmit(event);
+      if (!ok) {
+        setSubmitError("ยังบันทึกไม่สำเร็จ กรุณาตรวจสอบข้อมูลแล้วลองอีกครั้ง");
+      }
+    } catch {
+      setSubmitError("บันทึกไม่สำเร็จ กรุณาลองอีกครั้ง");
+    } finally {
+      submissionLock.current = false;
+      setSubmitting(false);
+    }
+  };
+
   return (
-    <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+    <DialogContent
+      className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl"
+      showCloseButton={!submitting}
+      onEscapeKeyDown={(event) => {
+        if (submitting) event.preventDefault();
+      }}
+      onPointerDownOutside={(event) => {
+        if (submitting) event.preventDefault();
+      }}
+    >
       <DialogHeader>
         <DialogTitle>ออกใบแจ้งหนี้ค่าเช่า</DialogTitle>
-        <DialogDescription>สร้างเอกสารจากพื้นที่และรอบบิลปัจจุบัน</DialogDescription>
+        <DialogDescription>กำหนดวันที่ออกบิล รอบค่าเช่า รายละเอียด และยอดเงิน (รองรับทศนิยม)</DialogDescription>
       </DialogHeader>
-      <form onSubmit={onSubmit} className="grid gap-4">
+      <form onSubmit={handleSubmit} className="grid gap-4" aria-busy={submitting}>
         <input type="hidden" name="billingCycleId" value={activeCycle.id} />
         <input type="hidden" name="tenantId" value={unit?.tenantId ?? ""} />
         <input type="hidden" name="type" value="rent" />
         <input type="hidden" name="quantity" value="1" />
-        <div className="grid gap-3 sm:grid-cols-2">
+        <input type="hidden" name="description" value={composedPrimaryDescription} />
+        <input type="hidden" name="itemsJson" value={itemsJson} />
+        <fieldset disabled={submitting} className="grid min-w-0 gap-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid min-w-0 gap-2">
+              <Label>พื้นที่</Label>
+              <Select name="unitId" value={unitId} onValueChange={handleUnitChange}>
+                <SelectTrigger className="w-full min-w-0 [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:min-w-0 [&_[data-slot=select-value]]:truncate">
+                  <SelectValue placeholder="เลือกพื้นที่" />
+                </SelectTrigger>
+                <SelectContent className="max-w-[calc(100vw-3rem)]">
+                  {data.units.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      <span className="block max-w-[32rem] truncate">
+                        {item.code} · {getTenant(data, item.tenantId)?.name ?? "-"}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid min-w-0 gap-2">
+              <Label>หัวเอกสาร</Label>
+              <Select
+                name="issuerProfileId"
+                value={issuerProfileId}
+                onValueChange={setIssuerProfileId}
+              >
+                <SelectTrigger className="w-full min-w-0 [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:truncate">
+                  <SelectValue placeholder="เลือกหัวเอกสาร" />
+                </SelectTrigger>
+                <SelectContent>
+                  {issuerOptions.map((profile) => (
+                    <SelectItem key={profile.id} value={profile.id}>
+                      {profile.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-2">
+              <Label htmlFor="rentIssueDate">วันที่ออกบิล</Label>
+              <Input
+                id="rentIssueDate"
+                name="issueDate"
+                type="date"
+                required
+                value={issueDate}
+                onChange={(event) => setIssueDate(event.target.value)}
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="rentDueDate">กำหนดชำระ</Label>
+              <Input
+                id="rentDueDate"
+                name="dueDate"
+                type="date"
+                required
+                value={dueDate}
+                onChange={(event) => setDueDate(event.target.value)}
+              />
+            </div>
+          </div>
+
           <div className="grid gap-2">
-            <Label>พื้นที่</Label>
-            <Select name="unitId" value={unitId} onValueChange={setUnitId}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {data.units.map((item) => (
-                  <SelectItem key={item.id} value={item.id}>
-                    {item.code} · {getTenant(data, item.tenantId)?.name ?? "-"}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Label htmlFor="rentRentalPeriod">รอบค่าเช่า</Label>
+            <Input
+              id="rentRentalPeriod"
+              name="rentalPeriod"
+              value={rentalPeriod}
+              placeholder="เช่น 1-30 พย 69"
+              onChange={(event) => setRentalPeriod(event.target.value)}
+            />
+            <p className="text-xs text-muted-foreground">
+              ระบบจะนำรอบค่าเช่านี้ไปต่อท้ายในรายละเอียดรายการบนใบแจ้งหนี้ให้อัตโนมัติ
+            </p>
           </div>
-          <div className="grid min-w-0 gap-2">
-            <Label>หัวเอกสาร</Label>
-            <Select
-              name="issuerProfileId"
-              value={issuerProfileId}
-              onValueChange={setIssuerProfileId}
-            >
-              <SelectTrigger className="w-full min-w-0 [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:truncate">
-                <SelectValue placeholder="เลือกหัวเอกสาร" />
-              </SelectTrigger>
-              <SelectContent>
-                {issuerOptions.map((profile) => (
-                  <SelectItem key={profile.id} value={profile.id}>
-                    {profile.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-2">
+              <Label htmlFor="rentAmount">ค่าเช่า (บาท)</Label>
+              <Input
+                id="rentAmount"
+                name="rentAmount"
+                type="number"
+                min="0.01"
+                step="0.01"
+                inputMode="decimal"
+                required
+                value={rentAmount}
+                onChange={(event) => setRentAmount(event.target.value)}
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="rentDiscount">ส่วนลด (บาท)</Label>
+              <Input
+                id="rentDiscount"
+                name="discount"
+                type="number"
+                min="0"
+                step="0.01"
+                inputMode="decimal"
+                required
+                value={discount}
+                onChange={(event) => setDiscount(event.target.value)}
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label>VAT</Label>
+              <Select
+                name="vatEnabled"
+                value={vatEnabled}
+                onValueChange={setVatEnabled}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="yes">คิด VAT {formatNumber(vatRate)}%</SelectItem>
+                  <SelectItem value="no">ไม่คิด VAT</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
-          <Field
-            key={`${unit?.id ?? "unit"}-rent`}
-            label="ค่าเช่า"
-            name="rentAmount"
-            type="number"
-            defaultValue={String(unit?.rentAmount ?? 0)}
-          />
-          <Field label="ส่วนลด" name="discount" type="number" defaultValue="0" />
-          <Field
-            label="กำหนดชำระ"
-            name="dueDate"
-            type="date"
-            defaultValue={activeCycle.dueDate.slice(0, 10)}
-          />
-        </div>
-        <Field
-          label="รายละเอียด"
-          name="description"
-          defaultValue={unit ? `ค่าเช่าพื้นที่ ${unit.code} รอบ ${activeCycle.label}` : ""}
-        />
-        <div className="grid gap-2">
-          <Label>VAT</Label>
-          <Select
-            key={`${unitId}-rent-vat`}
-            name="vatEnabled"
-            defaultValue={tenant?.vatEnabled ?? true ? "yes" : "no"}
+
+          <div className="grid gap-2">
+            <Label htmlFor="rentDescription">รายละเอียดค่าเช่า</Label>
+            <Textarea
+              id="rentDescription"
+              rows={3}
+              required
+              value={description}
+              placeholder="ระบุรายละเอียดค่าเช่าหรือข้อความเพิ่มเติม (ขึ้นบรรทัดใหม่ได้)"
+              onChange={(event) => {
+                setDescriptionDirty(true);
+                setDescription(event.target.value);
+              }}
+            />
+            <p className="text-xs text-muted-foreground">
+              ข้อความที่จะแสดงในรายการ: <span className="font-medium text-foreground">{composedPrimaryDescription || "-"}</span>
+            </p>
+          </div>
+
+          <div className="grid gap-3 rounded-2xl border border-border/70 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <Label>รายการเพิ่มเติม</Label>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  เพิ่มรายการย่อยอื่น ๆ ในใบแจ้งหนี้ใบเดียวกันได้ (ไม่บังคับ)
+                </p>
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={addExtraItem}>
+                <Plus className="size-4" />
+                เพิ่มรายการ
+              </Button>
+            </div>
+            {extraItems.length ? (
+              <div className="grid gap-3">
+                {extraItems.map((row, index) => (
+                  <div
+                    key={row.id}
+                    className="grid min-w-0 gap-3 rounded-xl border border-border/70 p-3 sm:grid-cols-[minmax(0,1fr)_5.5rem_8rem_2.5rem]"
+                  >
+                    <div className="grid min-w-0 gap-1.5">
+                      <Label htmlFor={`rentExtraDescription-${row.id}`}>รายละเอียด</Label>
+                      <Textarea
+                        id={`rentExtraDescription-${row.id}`}
+                        rows={2}
+                        className="min-h-[2.75rem]"
+                        required
+                        value={row.description}
+                        placeholder={`รายการเพิ่มเติม ${index + 1}`}
+                        onChange={(event) =>
+                          updateExtraItem(row.id, "description", event.target.value)
+                        }
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor={`rentExtraQuantity-${row.id}`}>จำนวน</Label>
+                      <Input
+                        id={`rentExtraQuantity-${row.id}`}
+                        type="number"
+                        min="1"
+                        step="1"
+                        required
+                        value={row.quantity}
+                        onChange={(event) =>
+                          updateExtraItem(row.id, "quantity", event.target.value)
+                        }
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor={`rentExtraPrice-${row.id}`}>ราคา/หน่วย</Label>
+                      <Input
+                        id={`rentExtraPrice-${row.id}`}
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        inputMode="decimal"
+                        required
+                        value={row.unitPrice}
+                        onChange={(event) =>
+                          updateExtraItem(row.id, "unitPrice", event.target.value)
+                        }
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="mt-6 size-9 text-destructive"
+                      onClick={() => removeExtraItem(row.id)}
+                    >
+                      <Trash2 className="size-4" />
+                      <span className="sr-only">ลบรายการเพิ่มเติม</span>
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="grid gap-2">
+            <Label htmlFor="rentNotes">หมายเหตุเพิ่มเติม (ไม่บังคับ)</Label>
+            <Textarea
+              id="rentNotes"
+              name="notes"
+              rows={2}
+              value={notes}
+              placeholder="เช่น เงื่อนไขการชำระเงิน หรือรายละเอียดเพิ่มเติมท้ายใบแจ้งหนี้"
+              onChange={(event) => setNotes(event.target.value)}
+            />
+          </div>
+
+          <div className="grid gap-2 rounded-2xl bg-muted/40 p-4" aria-live="polite" aria-atomic="true">
+            <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+              <Info label="รวมก่อน VAT" value={formatCurrency(subtotal)} className="font-mono text-[var(--font-mono)]" />
+              {discountAmount > 0 ? (
+                <Info label="ส่วนลด" value={formatCurrency(discountAmount)} className="font-mono text-[var(--font-mono)]" />
+              ) : null}
+              <Info label={`VAT ${formatNumber(vatRate)}%`} value={formatCurrency(vatAmount)} className="font-mono text-[var(--font-mono)]" />
+            </div>
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-border/70 pt-3">
+              <span className="text-sm font-medium">ยอดรวมทั้งสิ้น</span>
+              <span className="text-xl font-semibold tracking-tight text-primary tabular-nums">
+                {formatCurrency(grandTotal)}
+              </span>
+            </div>
+          </div>
+
+          {submitError ? (
+            <p className="text-sm text-destructive" role="alert">
+              {submitError}
+            </p>
+          ) : null}
+
+          <Button
+            type="submit"
+            disabled={!unitId || !issuerProfileId || submitting}
+            className="w-full"
           >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="yes">คิด VAT</SelectItem>
-              <SelectItem value="no">ไม่คิด VAT</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <Button type="submit" disabled={!unitId || !issuerProfileId} className="w-full">ออกใบแจ้งหนี้</Button>
+            {submitting ? (
+              <>
+                <LoaderCircle className="size-4 animate-spin" /> กำลังบันทึก…
+              </>
+            ) : (
+              "ออกใบแจ้งหนี้"
+            )}
+          </Button>
+        </fieldset>
       </form>
     </DialogContent>
   );
@@ -1331,7 +1711,7 @@ function FuelTransportInvoiceDialog({
         <input type="hidden" name="itemsJson" value={itemsJson} />
         <input type="hidden" name="carryoversJson" value={carryoversJson} />
         <fieldset disabled={submitting} className="grid min-w-0 gap-5">
-        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_12rem]">
+        <div className="grid gap-3 sm:grid-cols-2">
           <div className="grid min-w-0 gap-2">
             <Label>ผู้ถูกเรียกเก็บ</Label>
             <Select name="tenantId" value={tenantId} onValueChange={updateTenant}>
@@ -1368,14 +1748,20 @@ function FuelTransportInvoiceDialog({
               </SelectContent>
             </Select>
           </div>
-          <div>
-            <Field
-              label="กำหนดชำระ"
-              name="dueDate"
-              type="date"
-              defaultValue={activeCycle.dueDate.slice(0, 10)}
-            />
-          </div>
+          <Field
+            id="fuelIssueDate"
+            label="วันที่ออกบิล"
+            name="issueDate"
+            type="date"
+            defaultValue={today()}
+          />
+          <Field
+            id="fuelDueDate"
+            label="กำหนดชำระ"
+            name="dueDate"
+            type="date"
+            defaultValue={dateInputValue(activeCycle.dueDate)}
+          />
         </div>
         <div className="grid gap-3 rounded-2xl border border-border/70 bg-muted/40 p-4">
           <div>

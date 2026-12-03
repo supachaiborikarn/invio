@@ -27,6 +27,7 @@ function formatUnitPrice(value: number) {
 
 function formatInvoiceDate(value: string) {
   return new Intl.DateTimeFormat("th-TH", {
+    timeZone: "Asia/Bangkok",
     day: "numeric",
     month: "long",
     year: "numeric",
@@ -198,14 +199,14 @@ export function InvoiceDocument({
         no: index + 1,
         description: item.description,
         quantity: formatNumber(item.quantity),
-        unitPrice: formatUnitPrice(item.unitPrice),
+        unitPrice: formatMoney(item.unitPrice),
         amount: formatMoney(item.amount),
         evidence,
       };
     },
   );
   const blankRows = Array.from({
-    length: Math.max(10 - invoiceRows.length, 0),
+    length: Math.max((meterEvidence.length ? 4 : 6) - invoiceRows.length, 0),
   });
   const organizationLines = addressLines(issuer.address);
   const tenantLines = lines.length ? lines : ["-"];
@@ -228,38 +229,31 @@ export function InvoiceDocument({
       : "",
   ].filter(Boolean);
 
-  const rawPpId = issuer.promptpayId || issuer.taxId || issuer.phone || "";
-  const cleanPp = rawPpId.replace(/[^0-9]/g, "");
-  const hasValidPromptPay = cleanPp.length === 10 || cleanPp.length === 13 || cleanPp.length === 15;
-
-  const qrPayload = hasValidPromptPay ? generatePromptPayPayload(cleanPp, invoice.total) : "";
-  const qrImageUrl = qrPayload ? generateQrSvgDataUrl(qrPayload) : "";
-
   return (
-    <article className="mx-auto w-full max-w-[210mm] bg-white p-3 text-[12px] leading-snug text-foreground print:max-w-none print:p-0 print:text-[11.5px] print:leading-snug print:text-black">
-      <section className="mx-auto flex min-h-[297mm] w-[198mm] max-w-full flex-col bg-white px-6 py-6 print:min-h-[285mm] print:w-full print:px-0 print:py-0">
-        <header className="grid gap-4 border-b-2 border-foreground pb-4 print:border-black print:pb-3 sm:grid-cols-[minmax(0,1fr)_62mm]">
+    <article className="mx-auto w-full max-w-[210mm] bg-white p-3 text-[14px] leading-snug text-black print:max-w-none print:p-0 print:text-[13.5px] print:leading-snug print:text-black">
+      <section className="mx-auto flex min-h-[297mm] w-[198mm] max-w-full flex-col bg-white px-6 py-6 print:min-h-[282mm] print:w-full print:px-0 print:py-0">
+        <header className="grid gap-4 border-b-2 border-black pb-4 print:pb-3 sm:grid-cols-[minmax(0,1fr)_76mm]">
           <div className="min-w-0">
-            <p className="text-[11px] font-semibold text-primary print:text-black">
+            <p className="text-[13px] font-semibold text-neutral-700 print:text-[12.5px] print:text-black">
               เอกสารเรียกเก็บเงิน
             </p>
-            <h1 className="mt-1 text-[28px] font-semibold text-foreground print:text-[26px] print:text-black">
+            <h1 className="mt-1 text-[32px] font-bold leading-tight text-black print:text-[30px]">
               {documentTitle(invoice)}
             </h1>
-            <p className="mt-1 text-[12px] text-muted-foreground print:text-[11px] print:text-black">
+            <p className="mt-1.5 text-[15px] font-medium text-neutral-700 print:text-[14px] print:text-black">
               {formatInvoiceType(invoice.type)}
               {cycle?.label ? ` · ${cycle.label}` : ""}
             </p>
           </div>
-          <div className="grid gap-1 rounded-sm border border-foreground p-3 print:border-black print:p-2">
-            <DocMeta label="เลขที่เอกสาร" value={invoice.invoiceNo} />
-            <DocMeta label="วันที่ออก" value={formatInvoiceDate(invoice.issueDate)} />
-            <DocMeta label="ครบกำหนด" value={formatInvoiceDate(invoice.dueDate)} />
-            <DocMeta label="สถานะ" value={invoiceStatusText(invoice.status)} />
+          <div className="grid gap-1.5 rounded-sm border-[1.5px] border-black bg-white px-3.5 py-2.5 print:px-3 print:py-2">
+            <DocMeta label="เลขที่เอกสาร" value={invoice.invoiceNo} size="invoice" />
+            <DocMeta label="วันที่ออก" value={formatInvoiceDate(invoice.issueDate)} size="invoice" />
+            <DocMeta label="ครบกำหนด" value={formatInvoiceDate(invoice.dueDate)} size="invoice" />
+            <DocMeta label="สถานะ" value={invoiceStatusText(invoice.status)} size="invoice" />
           </div>
         </header>
 
-        <section className="mt-4 grid gap-3 print:mt-3 sm:grid-cols-2">
+        <section className="mt-4 grid gap-3 print:mt-3.5 sm:grid-cols-2">
           <PartyBlock
             title="ผู้วางบิล"
             name={issuer.name}
@@ -285,16 +279,16 @@ export function InvoiceDocument({
           />
         </section>
 
-        <table className="mt-4 w-full table-fixed border-collapse text-[11px] print:mt-3 print:text-[10.5px]">
+        <table className="mt-4 w-full table-fixed border-collapse text-[14.5px] print:mt-3.5 print:text-[14px]">
           <colgroup>
             <col className="w-[8%]" />
-            <col className="w-[52%]" />
-            <col className="w-[12%]" />
-            <col className="w-[13%]" />
+            <col className="w-[49%]" />
+            <col className="w-[11%]" />
             <col className="w-[15%]" />
+            <col className="w-[17%]" />
           </colgroup>
           <thead>
-            <tr className="bg-foreground text-background print:bg-white print:text-black">
+            <tr className="bg-white text-black">
               <TableHead>ลำดับ</TableHead>
               <TableHead>รายการ</TableHead>
               <TableHead align="right">จำนวน</TableHead>
@@ -304,12 +298,14 @@ export function InvoiceDocument({
           </thead>
           <tbody>
             {invoiceRows.map((row) => (
-              <tr key={row.key} className="h-8 align-top print:h-6">
+              <tr key={row.key} className="h-10 align-top print:h-9">
                 <TableCell align="center">{row.no}</TableCell>
                 <TableCell>
-                  <p className="font-medium">{row.description}</p>
+                  <p className="whitespace-pre-line break-words font-semibold leading-snug text-black">
+                    {row.description}
+                  </p>
                   {row.evidence ? (
-                    <p className="mt-1 text-[10px] text-muted-foreground print:text-[9.5px] print:text-black">
+                    <p className="mt-1 text-[12.5px] text-neutral-700 print:text-[12px] print:text-black">
                       หน่วยเริ่มต้น{" "}
                       {formatMeterDate(
                         row.evidence.previousCapturedAt ??
@@ -330,7 +326,7 @@ export function InvoiceDocument({
               </tr>
             ))}
             {blankRows.map((_, index) => (
-              <tr key={`blank-${index}`} className="h-7 print:h-5">
+              <tr key={`blank-${index}`} className="h-9 print:h-8">
                 <TableCell>&nbsp;</TableCell>
                 <TableCell>&nbsp;</TableCell>
                 <TableCell>&nbsp;</TableCell>
@@ -341,51 +337,40 @@ export function InvoiceDocument({
           </tbody>
         </table>
 
-        <section className="mt-4 grid gap-4 print:mt-3 sm:grid-cols-[minmax(0,1fr)_72mm]">
-          <div className={`grid content-start gap-3 ${hasValidPromptPay ? "grid-cols-1 sm:grid-cols-[minmax(0,1fr)_120px] print:grid-cols-[minmax(0,1fr)_110px]" : ""}`}>
-            <div className="grid content-start gap-3">
-              <div className="rounded-sm border border-border bg-secondary/40 p-3 print:border-black print:bg-white print:p-2">
-                <p className="text-[11px] text-muted-foreground print:text-[10.5px] print:text-black">
-                  จำนวนเงินทั้งสิ้น
-                </p>
-                <p className="mt-1 text-base font-semibold print:text-[14px]">
-                  {thaiBahtText(invoice.total)}
-                </p>
-              </div>
-              <div className="rounded-sm border border-border p-3 print:border-black print:p-2">
-                <p className="font-semibold">ชำระเงิน</p>
-                <div className="mt-2 grid gap-1 text-[11px] text-muted-foreground print:text-[10.5px] print:text-black">
-                  <p>อ้างอิงเลขที่เอกสาร {invoice.invoiceNo}</p>
-                  {paymentLines.length ? (
-                    paymentLines.map((line) => <p key={line}>{line}</p>)
-                  ) : (
-                    <p>
-                      ช่องทางออนไลน์{" "}
-                      {data.stripeConfigured ? "PromptPay ผ่านลิงก์ผู้เช่า" : "ลิงก์ผู้เช่า"}
+        <section className="mt-4 grid gap-4 print:mt-3.5 sm:grid-cols-[minmax(0,1fr)_82mm]">
+          <div className="grid content-start gap-3">
+            <div className="rounded-sm border-[1.5px] border-black bg-white p-3.5 print:p-3">
+              <p className="text-[13px] font-medium text-neutral-700 print:text-[12.5px] print:text-black">
+                จำนวนเงินทั้งสิ้น
+              </p>
+              <p className="mt-1 text-[18px] font-bold leading-snug text-black print:text-[17px]">
+                {thaiBahtText(invoice.total)}
+              </p>
+            </div>
+            <div className="rounded-sm border border-neutral-800 bg-white p-3.5 print:border-black print:p-3">
+              <p className="text-[14.5px] font-bold text-black print:text-[14px]">ชำระเงิน</p>
+              <div className="mt-2 grid gap-1 text-[13.5px] leading-snug text-neutral-800 print:text-[13px] print:text-black">
+                <p>อ้างอิงเลขที่เอกสาร {invoice.invoiceNo}</p>
+                {paymentLines.length ? (
+                  paymentLines.map((line) => (
+                    <p
+                      key={line}
+                      className={line.startsWith("เลขที่บัญชี") ? "font-semibold text-black" : undefined}
+                    >
+                      {line}
                     </p>
-                  )}
-                  <p>ติดต่อ {contactValue || "-"}</p>
-                </div>
+                  ))
+                ) : (
+                  <p>
+                    ช่องทางออนไลน์{" "}
+                    {data.stripeConfigured ? "PromptPay ผ่านลิงก์ผู้เช่า" : "ลิงก์ผู้เช่า"}
+                  </p>
+                )}
+                <p>ติดต่อ {contactValue || "-"}</p>
               </div>
             </div>
-
-            {hasValidPromptPay && qrImageUrl && (
-              <div className="flex flex-col items-center justify-center rounded-sm border border-border p-2 bg-white print:border-black print:p-1.5 self-stretch">
-                <img
-                  src={qrImageUrl}
-                  alt="PromptPay QR Code"
-                  className="aspect-square w-[100px] h-[100px] print:w-[90px] print:h-[90px] object-contain"
-                />
-                <div className="mt-1 text-center select-none">
-                  <p className="text-[9px] font-bold text-foreground print:text-black leading-none">พร้อมเพย์ สแกนจ่าย</p>
-                  <p className="text-[8px] text-muted-foreground mt-1 print:text-black font-mono leading-none tracking-tighter">
-                    {formatPromptPayDisplay(cleanPp)}
-                  </p>
-                </div>
-              </div>
-            )}
           </div>
-          <div className="grid content-start rounded-sm border border-foreground print:border-black">
+          <div className="grid content-start self-start rounded-sm border-[1.5px] border-black bg-white">
             <SummaryLine label="รวมเป็นเงิน" value={invoice.subtotal} />
             {invoice.discount > 0 ? (
               <SummaryLine label="ส่วนลด" value={invoice.discount * -1} />
@@ -403,9 +388,9 @@ export function InvoiceDocument({
         </section>
 
         {invoice.notes ? (
-          <section className="mt-4 rounded-sm border border-border p-3 text-[11px] print:mt-3 print:border-black print:p-2 print:text-[10px]">
-            <p className="font-semibold">หมายเหตุ</p>
-            <p className="mt-1 text-muted-foreground print:text-black">
+          <section className="mt-4 rounded-sm border border-neutral-800 bg-white p-3.5 text-[13.5px] print:mt-3 print:border-black print:p-2.5 print:text-[13px]">
+            <p className="font-bold text-black">หมายเหตุ</p>
+            <p className="mt-1 whitespace-pre-line text-neutral-800 print:text-black">
               {invoice.notes}
             </p>
           </section>
@@ -413,11 +398,11 @@ export function InvoiceDocument({
 
         {meterEvidence.length ? (
           <section className="mt-5 grid gap-3 print:mt-3 print:gap-2">
-            <div className="flex items-center justify-between gap-3 border-b border-border pb-2 print:border-black print:pb-1">
-              <h2 className="text-sm font-semibold print:text-[12.5px]">
+            <div className="flex items-center justify-between gap-3 border-b border-black pb-2 print:pb-1">
+              <h2 className="text-[15px] font-bold text-black print:text-[14px]">
                 หลักฐานรูปมิเตอร์
               </h2>
-              <p className="text-[11px] text-muted-foreground print:text-[10.5px] print:text-black">
+              <p className="text-[12.5px] text-neutral-700 print:text-[12px] print:text-black">
                 รูปเดือนก่อนและเดือนปัจจุบัน
               </p>
             </div>
@@ -427,7 +412,7 @@ export function InvoiceDocument({
           </section>
         ) : null}
 
-        <section className="mt-auto grid grid-cols-2 gap-10 pt-12 text-center font-semibold print:pt-8 print:text-[11.5px]">
+        <section className="mt-auto grid grid-cols-2 gap-12 pt-10 text-center text-[14px] font-semibold text-black print:pt-8 print:text-[13.5px]">
           <SignatureBlock label="ผู้รับใบแจ้งหนี้" />
           <SignatureBlock label="ผู้วางบิลเก็บเงิน" />
         </section>
@@ -769,14 +754,14 @@ function PartyBlock({
   lines: string[];
 }) {
   return (
-    <div className="min-w-0 rounded-sm border border-border p-3 print:border-black print:p-2">
-      <p className="text-[11px] font-semibold text-muted-foreground print:text-[10.5px] print:text-black">
+    <div className="min-w-0 rounded-sm border border-neutral-800 bg-white p-3.5 print:border-black print:p-3">
+      <p className="border-b border-neutral-300 pb-1.5 text-[13px] font-bold text-neutral-700 print:border-black/40 print:text-[12.5px] print:text-black">
         {title}
       </p>
-      <h2 className="mt-1 text-[15px] font-semibold print:text-[13px]">
+      <h2 className="mt-2 text-[17px] font-bold leading-snug text-black print:text-[16px]">
         {name || "-"}
       </h2>
-      <div className="mt-2 space-y-1 text-[11px] text-muted-foreground print:text-[10.5px] print:text-black">
+      <div className="mt-1.5 space-y-1 text-[13.5px] leading-snug text-neutral-800 print:text-[13px] print:text-black">
         {lines.filter(Boolean).map((line, index) => (
           <p key={`${line}-${index}`}>{line}</p>
         ))}
@@ -794,7 +779,7 @@ function TableHead({
 }) {
   return (
     <th
-      className={`border border-foreground px-2 py-2 print:border-black print:px-1.5 print:py-1.5 ${
+      className={`border-x border-y-2 border-black bg-white px-2.5 py-2.5 text-[14px] font-bold text-black print:px-2 print:py-2 print:text-[13.5px] ${
         align === "right" ? "text-right" : "text-left"
       }`}
     >
@@ -813,12 +798,12 @@ function TableCell({
   strong?: boolean;
 }) {
   const alignment =
-    align === "right" ? "text-right" : align === "center" ? "text-center" : "";
+    align === "right" ? "text-right tabular-nums" : align === "center" ? "text-center tabular-nums" : "";
 
   return (
     <td
-      className={`border border-border px-2 py-1.5 print:border-black print:px-1.5 print:py-1 ${
-        strong ? "font-semibold" : ""
+      className={`border border-neutral-800 px-2.5 py-2 print:border-black print:px-2 print:py-1.5 ${
+        strong ? "font-bold text-black" : ""
       } ${alignment}`}
     >
       {children}
@@ -837,14 +822,14 @@ function SummaryLine({
 }) {
   return (
     <div
-      className={`grid grid-cols-[minmax(0,1fr)_32mm] border-b border-border last:border-b-0 print:border-black ${
-        strong ? "bg-secondary/60 print:bg-white" : ""
+      className={`grid grid-cols-[minmax(0,1fr)_36mm] border-b border-neutral-800 bg-white last:border-b-0 print:border-black ${
+        strong ? "border-t-[1.5px] border-t-black text-[15.5px] font-bold print:text-[15px]" : "text-[14px] font-medium print:text-[13.5px]"
       }`}
     >
-      <div className="px-3 py-2 font-semibold print:px-2 print:py-1.5">
+      <div className="px-3 py-2 text-black print:px-2.5 print:py-1.5">
         {label}
       </div>
-      <div className="border-l border-border px-3 py-2 text-right font-semibold print:border-black print:px-2 print:py-1.5">
+      <div className="border-l border-neutral-800 px-3 py-2 text-right tabular-nums text-black print:border-black print:px-2.5 print:py-1.5">
         {formatMoney(value)}
       </div>
     </div>
@@ -854,9 +839,9 @@ function SummaryLine({
 function SignatureBlock({ label }: { label: string }) {
   return (
     <div>
-      <div className="mx-auto mb-2 h-10 w-44 border-b border-foreground print:h-8 print:w-36 print:border-black" />
+      <div className="mx-auto mb-2 h-10 w-44 border-b border-black print:h-8 print:w-36" />
       <p>{label}</p>
-      <p className="mt-1 text-[10px] font-normal text-muted-foreground print:text-[9.5px] print:text-black">
+      <p className="mt-1 text-[13px] font-normal text-neutral-700 print:text-[12.5px] print:text-black">
         วันที่ ................................
       </p>
     </div>
@@ -867,29 +852,41 @@ function DocMeta({
   label,
   value,
   large = false,
+  size,
 }: {
   label: string;
   value: string;
   large?: boolean;
+  size?: "default" | "large" | "invoice";
 }) {
+  const resolvedSize = size ?? (large ? "large" : "default");
+  const containerClass =
+    resolvedSize === "invoice"
+      ? "gap-3 pb-1.5"
+      : resolvedSize === "large"
+        ? "gap-4 pb-1.5"
+        : "gap-3 pb-1 print:gap-2";
+  const labelClass =
+    resolvedSize === "invoice"
+      ? "whitespace-nowrap text-[13px] font-medium text-neutral-700 print:text-[12.5px] print:text-black"
+      : resolvedSize === "large"
+        ? "text-[11.5px] font-medium text-muted-foreground print:text-black"
+        : "text-[10px] font-medium text-muted-foreground print:text-[9.5px] print:text-black";
+  const valueClass =
+    resolvedSize === "invoice"
+      ? "whitespace-nowrap text-right text-[14px] font-bold tabular-nums text-black print:text-[13.5px]"
+      : resolvedSize === "large"
+        ? "text-right text-[12.5px] font-semibold"
+        : "text-right text-[11px] font-semibold print:text-[10.5px]";
+
   return (
     <div
-      className={`flex items-start justify-between border-b border-border last:border-0 last:pb-0 print:border-black ${
-        large ? "gap-4 pb-1.5" : "gap-3 pb-1 print:gap-2"
-      }`}
+      className={`flex items-start justify-between border-b border-border last:border-0 last:pb-0 print:border-black ${containerClass}`}
     >
-      <dt
-        className={`font-medium text-muted-foreground print:text-black ${
-          large ? "text-[11.5px]" : "text-[10px] print:text-[9.5px]"
-        }`}
-      >
+      <dt className={labelClass}>
         {label}
       </dt>
-      <dd
-        className={`text-right font-semibold ${
-          large ? "text-[12.5px]" : "text-[11px] print:text-[10.5px]"
-        }`}
-      >
+      <dd className={valueClass}>
         {value}
       </dd>
     </div>
@@ -903,7 +900,7 @@ function MeterEvidenceBlock({ evidence }: { evidence: InvoiceMeterEvidence }) {
   const currentDate = formatMeterDate(evidence.capturedAt);
 
   return (
-    <div className="grid gap-3 rounded-sm border border-border p-3 print:break-inside-avoid print:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_34mm] print:gap-2 print:border-black print:p-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_42mm]">
+    <div className="grid gap-3 rounded-sm border border-neutral-800 bg-white p-3 print:break-inside-avoid print:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_36mm] print:gap-2 print:border-black print:p-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_44mm]">
       <EvidenceImageBox
         title="เดือนก่อน"
         date={previousDate}
@@ -916,10 +913,10 @@ function MeterEvidenceBlock({ evidence }: { evidence: InvoiceMeterEvidence }) {
         reading={evidence.currentReading}
         imageUrl={evidence.imageUrl}
       />
-      <div className="grid content-start gap-2 rounded-sm bg-secondary/60 p-3 text-[11px] print:gap-1.5 print:border print:border-black print:bg-white print:p-2 print:text-[11px]">
-        <p className="font-semibold">{evidence.unitCode || evidence.unitName}</p>
+      <div className="grid content-start gap-2 rounded-sm border border-neutral-800 bg-white p-3 text-[12.5px] print:gap-1.5 print:border-black print:bg-white print:p-2 print:text-[12px]">
+        <p className="font-bold text-black">{evidence.unitCode || evidence.unitName}</p>
         {evidence.meterSerial ? (
-          <p className="text-muted-foreground print:text-black">
+          <p className="text-neutral-700 print:text-black">
             เลขมิเตอร์ {evidence.meterSerial}
           </p>
         ) : null}
@@ -930,7 +927,7 @@ function MeterEvidenceBlock({ evidence }: { evidence: InvoiceMeterEvidence }) {
           value={`${formatNumber(evidence.usageUnits)} หน่วย`}
         />
         {evidence.warning ? (
-          <p className="rounded-sm bg-destructive/10 px-2 py-1 text-destructive print:border print:border-black print:bg-white print:px-1.5 print:py-1 print:text-black">
+          <p className="rounded-sm border border-black bg-white px-2 py-1 font-medium text-black print:px-1.5 print:py-1">
             {evidence.warning}
           </p>
         ) : null}
@@ -952,11 +949,11 @@ function EvidenceImageBox({
 }) {
   return (
     <div className="min-w-0">
-      <div className="flex items-center justify-between gap-3 text-[11px] print:text-[11px]">
-        <p className="font-semibold">{title}</p>
-        <p className="text-muted-foreground print:text-black">{date}</p>
+      <div className="flex items-center justify-between gap-3 text-[12.5px] print:text-[12px]">
+        <p className="font-bold text-black">{title}</p>
+        <p className="text-neutral-700 print:text-black">{date}</p>
       </div>
-      <div className="mt-2 flex aspect-[4/3] items-center justify-center overflow-hidden rounded-sm border border-dashed border-border bg-secondary/40 print:mt-1 print:h-[54mm] print:aspect-auto print:border-black print:bg-white">
+      <div className="mt-2 flex aspect-[4/3] items-center justify-center overflow-hidden rounded-sm border border-dashed border-neutral-800 bg-white print:mt-1 print:h-[50mm] print:aspect-auto print:border-black print:bg-white">
         {imageUrl ? (
           <img
             src={imageUrl}
@@ -964,14 +961,14 @@ function EvidenceImageBox({
             className="h-full w-full object-cover"
           />
         ) : (
-          <p className="px-3 text-center text-[11px] text-muted-foreground print:text-[10.5px] print:text-black">
+          <p className="px-3 text-center text-[12.5px] text-neutral-700 print:text-[12px] print:text-black">
             เว้นไว้สำหรับรูปมิเตอร์จริง
           </p>
         )}
       </div>
-      <div className="mt-2 flex items-center justify-between gap-3 text-[11px] print:mt-1 print:text-[11px]">
-        <span className="text-muted-foreground print:text-black">เลขมิเตอร์</span>
-        <span className="font-semibold">{formatNumber(reading)}</span>
+      <div className="mt-2 flex items-center justify-between gap-3 text-[12.5px] print:mt-1 print:text-[12px]">
+        <span className="text-neutral-700 print:text-black">เลขมิเตอร์</span>
+        <span className="font-bold tabular-nums text-black">{formatNumber(reading)}</span>
       </div>
     </div>
   );
@@ -979,9 +976,9 @@ function EvidenceImageBox({
 
 function EvidenceLine({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between gap-3 border-t border-border pt-2 print:gap-2 print:border-black print:pt-1.5">
-      <span className="text-muted-foreground print:text-black">{label}</span>
-      <span className="font-semibold">{value}</span>
+    <div className="flex items-center justify-between gap-3 border-t border-neutral-300 pt-2 print:gap-2 print:border-black print:pt-1.5">
+      <span className="text-neutral-700 print:text-black">{label}</span>
+      <span className="font-bold tabular-nums text-black">{value}</span>
     </div>
   );
 }
@@ -1070,14 +1067,4 @@ function generatePromptPayPayload(target: string, amount?: number): string {
   data.push(f("63", formattedCrc));
 
   return serialize(data);
-}
-
-function formatPromptPayDisplay(id: string): string {
-  if (id.length === 10) {
-    return `${id.slice(0, 3)}-${id.slice(3, 6)}-${id.slice(6)}`;
-  }
-  if (id.length === 13) {
-    return `${id.slice(0, 1)}-${id.slice(1, 5)}-${id.slice(5, 10)}-${id.slice(10, 12)}-${id.slice(12)}`;
-  }
-  return id;
 }

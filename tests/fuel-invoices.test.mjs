@@ -81,6 +81,8 @@ const utils = loadDefinitions("../src/components/workspace/utils.tsx", [
   "getDefaultFuelTransportUnitPrice",
   "createFuelTripRow",
   "createFuelCarryoverRow",
+  "today",
+  "dateInputValue",
 ], { formatBillingDate: billing.formatDate });
 
 const validTrip = { date: "2026-10-03", label: "รอบวิ่ง 1", quantity: 38000, unitPrice: 0.21 };
@@ -259,7 +261,7 @@ function elements(tree, type) {
 
 const uiSymbols = Object.fromEntries([
   "Dialog", "DialogTrigger", "DialogContent", "DialogHeader", "DialogTitle", "DialogDescription",
-  "Button", "Input", "Label", "Field", "Info", "Select", "SelectTrigger", "SelectValue",
+  "Button", "Input", "Textarea", "Label", "Field", "Info", "Select", "SelectTrigger", "SelectValue",
   "SelectContent", "SelectItem", "InvoiceList", "RentInvoiceDialog", "FuelTransportInvoiceDialog",
   "InvoiceEditDialog", "Plus", "Pencil", "Undo2", "Copy", "ArrowUp", "ArrowDown", "Trash2", "LoaderCircle",
 ].map((name) => [name, name]));
