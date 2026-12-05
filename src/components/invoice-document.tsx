@@ -1,7 +1,6 @@
 /* eslint-disable @next/next/no-img-element */
 
 import type { ReactNode } from "react";
-import * as QRCode from "qrcode";
 import { formatInvoiceType, formatNumber } from "@/lib/billing";
 import type { InvoiceMeterEvidence } from "@/lib/dashboard-data";
 import type {
@@ -36,9 +35,14 @@ function formatInvoiceDate(value: string) {
 
 function formatMeterDate(value: string) {
   const date = new Date(value);
-  const year = String((date.getFullYear() + 543) % 100).padStart(2, "0");
+  if (Number.isNaN(date.getTime())) return "-";
 
-  return `${date.getDate()}/${date.getMonth() + 1}/${year}`;
+  return new Intl.DateTimeFormat("th-TH", {
+    timeZone: "Asia/Bangkok",
+    day: "numeric",
+    month: "numeric",
+    year: "2-digit",
+  }).format(date);
 }
 
 function documentTitle(invoice: Invoice) {
@@ -145,10 +149,31 @@ function formatCompactDate(value?: string) {
   if (Number.isNaN(date.getTime())) return "-";
 
   return new Intl.DateTimeFormat("th-TH", {
+    timeZone: "Asia/Bangkok",
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
   }).format(date);
+}
+
+function resolveFuelItemDisplayLabel(item: {
+  description: string;
+  tripLabel?: string;
+}) {
+  const tripLabel = item.tripLabel?.trim() ?? "";
+  const description = item.description?.trim() ?? "";
+
+  if (!tripLabel) return description;
+  if (!description) return tripLabel;
+  if (description === tripLabel) return tripLabel;
+  if (
+    description === `ค่าขนส่งน้ำมัน ${tripLabel}` ||
+    description.startsWith(`ค่าขนส่งน้ำมัน ${tripLabel} `)
+  ) {
+    return tripLabel;
+  }
+
+  return description;
 }
 
 export function InvoiceDocument({
@@ -448,236 +473,397 @@ function FuelTransportInvoiceDocument({
     (sum, row) => sum + row.amount,
     0,
   );
-  const currentTotal = Math.max(invoice.total - includedCarryoverTotal, 0);
+  const referenceCarryoverTotal = Math.max(
+    carryoverTotal - includedCarryoverTotal,
+    0,
+  );
   const litersTotal = sortedItems.reduce((sum, item) => sum + item.quantity, 0);
-  const rates = Array.from(new Set(sortedItems.map((item) => item.unitPrice)));
-  const currentRate = rates.length === 1 ? formatUnitPrice(rates[0] ?? 0) : "-";
   const currentMonthLabel = cycle?.label ?? formatInvoiceDate(invoice.issueDate);
   const detailRows = sortedItems;
-  const detailBlankRows = Array.from({
-    length: 3,
-  });
-  const carryoverBlankRows = Array.from({
-    length: Math.max(6 - invoice.carryovers.length, 0),
-  });
-  const rawPpId = issuer.promptpayId || issuer.taxId || issuer.phone || "";
-  const cleanPp = rawPpId.replace(/[^0-9]/g, "");
-  const hasValidPromptPay =
-    cleanPp.length === 10 || cleanPp.length === 13 || cleanPp.length === 15;
-  const qrPayload = hasValidPromptPay
-    ? generatePromptPayPayload(cleanPp, invoice.total)
-    : "";
-  const qrImageUrl = qrPayload ? generateQrSvgDataUrl(qrPayload) : "";
+  const isDense = detailRows.length + invoice.carryovers.length > 16;
+  const contactValue = [issuer.phone, issuer.email].filter(Boolean).join(" / ");
+  const paymentLines = [
+    issuer.bankAccountNumber ? `เลขที่บัญชี ${issuer.bankAccountNumber}` : "",
+    issuer.bankAccountName ? `ชื่อบัญชี ${issuer.bankAccountName}` : "",
+    issuer.bankName ? `ธนาคาร ${issuer.bankName}` : "",
+    issuer.bankBranch ? `สาขา ${issuer.bankBranch}` : "",
+    issuer.paymentLineId ? `แจ้งโอน Line ID: ${issuer.paymentLineId}` : "",
+  ].filter(Boolean);
+  const hasNotesOrRefCarryover =
+    Boolean(invoice.notes?.trim()) || referenceCarryoverTotal > 0;
 
   return (
-    <article className="mx-auto w-full max-w-[210mm] bg-white p-3 text-[10.5px] leading-tight text-black print:max-w-none print:p-0">
+    <article
+      className={`mx-auto w-full max-w-[210mm] bg-white p-3 text-black print:max-w-none print:p-0 print:text-black ${
+        isDense
+          ? "text-[12px] leading-snug print:text-[11.5px]"
+          : "text-[14px] leading-snug print:text-[13.5px]"
+      }`}
+    >
       <style>
-        {"@media print { @page { size: A4 portrait; margin: 5mm; } .fuel-print-sheet { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }"}
+        {"@media print { @page { size: A4 portrait; margin: 6mm; } }"}
       </style>
-      <section className="fuel-print-sheet mx-auto flex min-h-[287mm] w-[200mm] max-w-full flex-col gap-2 border-[1.5px] border-black bg-white p-4 print:min-h-[287mm] print:w-full print:gap-1.5 print:p-2.5">
-        <header className="border-b-2 border-black pb-2">
-          <div className="grid grid-cols-[minmax(0,1fr)_62mm] gap-2">
-            <div className="min-w-0">
-              <h1 className="text-[27px] font-bold leading-none tracking-normal">{issuer.name}</h1>
-              <div className="mt-2 space-y-0.5 text-[11px] leading-snug">
-                {issuerLines.map((line) => (
-                  <p key={line}>{line}</p>
-                ))}
-                {issuer.taxId ? <p>เลขประจำตัวผู้เสียภาษี {issuer.taxId}</p> : null}
-                <p>โทร {issuer.phone || "-"} {issuer.email ? `อีเมล ${issuer.email}` : ""}</p>
-              </div>
-            </div>
-            <div className="grid content-start gap-1.5 border border-black bg-neutral-50 p-2.5">
-              <DocMeta label="เลขที่เอกสาร" value={invoice.invoiceNo} large />
-              <DocMeta label="วันที่ออก" value={formatInvoiceDate(invoice.issueDate)} large />
-              <DocMeta label="ครบกำหนด" value={formatInvoiceDate(invoice.dueDate)} large />
-              <DocMeta label="สถานะ" value={invoiceStatusText(invoice.status)} large />
-            </div>
-          </div>
-          <div className="mt-2 text-center">
-            <p className="text-[10px] font-semibold text-neutral-600">เอกสารเรียกเก็บเงิน</p>
-            <h2 className="mt-1 text-[24px] font-bold leading-none">ใบแจ้งหนี้ค่าขนส่งน้ำมัน</h2>
-            <p className="mx-auto mt-2 w-fit rounded-sm bg-neutral-100 px-5 py-1 text-[21px] font-bold leading-none">
-              {currentMonthLabel}
+      <section
+        className={`mx-auto flex min-h-[297mm] w-[198mm] max-w-full flex-col bg-white px-6 py-5 print:min-h-[282mm] print:w-full print:px-0 print:py-0 ${
+          isDense ? "gap-2.5 print:gap-2" : "gap-4 print:gap-3.5"
+        }`}
+      >
+        <header
+          className={`grid gap-4 border-b-2 border-black sm:grid-cols-[minmax(0,1fr)_74mm] ${
+            isDense ? "pb-2.5 print:pb-2" : "pb-3.5 print:pb-3"
+          }`}
+        >
+          <div className="min-w-0">
+            <p className="text-[13px] font-semibold text-neutral-700 print:text-[12.5px] print:text-black">
+              เอกสารเรียกเก็บเงิน
             </p>
+            <h1
+              className={
+                isDense
+                  ? "mt-0.5 text-[24px] font-bold leading-tight text-black print:text-[23px]"
+                  : "mt-1 text-[28px] font-bold leading-tight text-black print:text-[26px]"
+              }
+            >
+              ใบแจ้งหนี้ค่าขนส่งน้ำมัน
+            </h1>
+            <p
+              className={
+                isDense
+                  ? "mt-0.5 text-[14px] font-semibold text-neutral-800 print:text-[13px] print:text-black"
+                  : "mt-1 text-[15px] font-semibold text-neutral-800 print:text-[14px] print:text-black"
+              }
+            >
+              ประจำเดือน {currentMonthLabel}
+            </p>
+          </div>
+          <div className="grid content-start gap-1.5 rounded-sm border-[1.5px] border-black bg-white px-3.5 py-2.5 print:px-3 print:py-2">
+            <DocMeta label="เลขที่เอกสาร" value={invoice.invoiceNo} size="invoice" />
+            <DocMeta label="วันที่ออก" value={formatInvoiceDate(invoice.issueDate)} size="invoice" />
+            <DocMeta label="ครบกำหนด" value={formatInvoiceDate(invoice.dueDate)} size="invoice" />
+            <DocMeta label="สถานะ" value={invoiceStatusText(invoice.status)} size="invoice" />
           </div>
         </header>
 
-        <section className="grid grid-cols-[60mm_minmax(0,1fr)_58mm] gap-2">
-          <div className="border border-black">
-            <p className="border-b border-black bg-neutral-100 px-2 py-1 text-[10.5px] font-bold">
-              ลูกค้า / ผู้รับใบแจ้งหนี้
-            </p>
-            <div className="flex min-h-[29mm] flex-col items-center justify-center p-2 text-center">
-              <p className="max-w-full whitespace-nowrap text-[18px] font-bold leading-tight">{tenant.name}</p>
-              <div className="mt-1 space-y-0.5">
-                {tenantLines.length ? tenantLines.map((line) => <p key={line}>{line}</p>) : <p>-</p>}
-                {tenant.taxId ? <p>เลขประจำตัวผู้เสียภาษี {tenant.taxId}</p> : null}
-              </div>
-            </div>
-          </div>
-          <div className="border border-black">
-            <p className="border-b border-black bg-neutral-100 px-2 py-1 text-[10.5px] font-bold">
-              ชำระเงิน
-            </p>
-            <div className="grid grid-cols-[minmax(0,1fr)_17mm] gap-2 p-2 leading-tight">
-              <div className="min-w-0">
-                <p className="whitespace-nowrap text-[16px] font-bold">บัญชี {issuer.bankAccountNumber || "-"}</p>
-                <p className="mt-1 text-[13px] font-semibold">ชื่อบัญชี {issuer.bankAccountName || "-"}</p>
-                <p className="text-[13px]">ธนาคาร {issuer.bankName || "-"} {issuer.bankBranch || ""}</p>
-                <p className="text-[13px]">Line ID {issuer.paymentLineId || "-"}</p>
-              </div>
-              <div className="grid justify-items-center text-center">
-                {qrImageUrl ? (
-                  <img
-                    src={qrImageUrl}
-                    alt=""
-                    className="h-[16mm] w-[16mm] border border-neutral-300 bg-white object-contain"
-                  />
-                ) : (
-                  <div className="grid h-[16mm] w-[16mm] place-items-center border border-neutral-300 bg-white text-[8px] font-bold">
-                    QR
-                  </div>
-                )}
-                <p className="mt-1 text-[7px] font-semibold leading-none">PromptPay</p>
-              </div>
-            </div>
-          </div>
-          <div className="border-2 border-black">
-            <div className="min-w-0 p-2">
-              <p className="text-[13px] font-bold leading-none">ยอดต้องจ่าย</p>
-              <p className="mt-2 text-[32px] font-bold leading-none tabular-nums">{formatMoney(invoice.total)}</p>
-              <p className="mt-2 text-[12px] leading-tight">{thaiBahtText(invoice.total)}</p>
-            </div>
-          </div>
+        <section className={`grid sm:grid-cols-2 ${isDense ? "gap-2.5" : "gap-3"}`}>
+          <PartyBlock
+            title="ผู้วางบิล"
+            name={issuer.name}
+            compact={isDense}
+            lines={[
+              ...issuerLines,
+              issuer.taxId ? `เลขประจำตัวผู้เสียภาษี ${issuer.taxId}` : "",
+              issuer.phone ? `โทร. ${issuer.phone}` : "",
+              issuer.email ? `อีเมล ${issuer.email}` : "",
+            ]}
+          />
+          <PartyBlock
+            title="ลูกค้า / ผู้รับใบแจ้งหนี้"
+            name={tenant.name}
+            compact={isDense}
+            lines={[
+              ...tenantLines,
+              tenant.taxId ? `เลขประจำตัวผู้เสียภาษี ${tenant.taxId}` : "",
+              tenant.contactName ? `ผู้ติดต่อ ${tenant.contactName}` : "",
+              tenant.phone ? `โทร. ${tenant.phone}` : "",
+              tenant.email ? `อีเมล ${tenant.email}` : "",
+            ]}
+          />
         </section>
 
-        <section className="grid grid-cols-[minmax(0,1fr)_58mm] gap-2">
-          <div className="grid content-start gap-2">
-            <table className="w-full table-fixed border-collapse text-[10px]">
+        <section className="grid gap-1.5">
+          <div className="flex items-baseline justify-between gap-2">
+            <h2
+              className={
+                isDense
+                  ? "text-[13px] font-bold text-black"
+                  : "text-[14.5px] font-bold text-black"
+              }
+            >
+              รายการขนส่งน้ำมัน ({detailRows.length} เที่ยว)
+            </h2>
+          </div>
+          <table
+            className={`w-full table-fixed border-collapse ${
+              isDense
+                ? "text-[11.5px] print:text-[11px]"
+                : "text-[13.5px] print:text-[13px]"
+            }`}
+          >
+            <colgroup>
+              <col className="w-[7%]" />
+              <col className="w-[15%]" />
+              <col className="w-[38%]" />
+              <col className="w-[14%]" />
+              <col className="w-[11%]" />
+              <col className="w-[15%]" />
+            </colgroup>
+            <thead>
+              <tr className="bg-white text-black">
+                <FuelHead align="center" compact={isDense}>ลำดับ</FuelHead>
+                <FuelHead compact={isDense}>วันที่</FuelHead>
+                <FuelHead compact={isDense}>รายการ</FuelHead>
+                <FuelHead align="right" compact={isDense}>จำนวน (ลิตร)</FuelHead>
+                <FuelHead align="right" compact={isDense}>บาท/ลิตร</FuelHead>
+                <FuelHead align="right" compact={isDense}>จำนวนเงิน</FuelHead>
+              </tr>
+            </thead>
+            <tbody>
+              {detailRows.map((item, index) => (
+                <tr key={item.id}>
+                  <FuelCell align="center" compact={isDense}>
+                    {index + 1}
+                  </FuelCell>
+                  <FuelCell compact={isDense} className="tabular-nums">
+                    {formatCompactDate(item.serviceDate)}
+                  </FuelCell>
+                  <FuelCell compact={isDense}>
+                    <span className="whitespace-pre-line break-words font-medium text-black">
+                      {resolveFuelItemDisplayLabel(item)}
+                    </span>
+                  </FuelCell>
+                  <FuelCell align="right" compact={isDense} className="tabular-nums">
+                    {formatNumber(item.quantity)}
+                  </FuelCell>
+                  <FuelCell align="right" compact={isDense} className="tabular-nums">
+                    {formatUnitPrice(item.unitPrice)}
+                  </FuelCell>
+                  <FuelCell align="right" strong compact={isDense} className="tabular-nums">
+                    {formatMoney(item.amount)}
+                  </FuelCell>
+                </tr>
+              ))}
+              <tr>
+                <FuelCell compact={isDense}>&nbsp;</FuelCell>
+                <FuelCell compact={isDense}>&nbsp;</FuelCell>
+                <FuelCell strong compact={isDense}>รวมเดือนนี้</FuelCell>
+                <FuelCell align="right" strong compact={isDense} className="tabular-nums">
+                  {formatNumber(litersTotal)}
+                </FuelCell>
+                <FuelCell compact={isDense}>&nbsp;</FuelCell>
+                <FuelCell align="right" strong compact={isDense} className="tabular-nums">
+                  {formatMoney(invoice.subtotal)}
+                </FuelCell>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        {invoice.carryovers.length > 0 ? (
+          <section className="grid gap-1.5">
+            <h2
+              className={
+                isDense
+                  ? "text-[12.5px] font-bold text-black"
+                  : "text-[14px] font-bold text-black"
+              }
+            >
+              ยอดค้างชำระยกมา
+            </h2>
+            <table
+              className={`w-full table-fixed border-collapse ${
+                isDense
+                  ? "text-[11.5px] print:text-[11px]"
+                  : "text-[13px] print:text-[12.5px]"
+              }`}
+            >
               <colgroup>
-                <col className="w-[33%]" />
-                <col className="w-[22%]" />
-                <col className="w-[18%]" />
-                <col className="w-[27%]" />
+                <col className="w-[40%]" />
+                <col className="w-[15%]" />
+                <col className="w-[13%]" />
+                <col className="w-[16%]" />
+                <col className="w-[16%]" />
               </colgroup>
               <thead>
-                <tr>
-                  <FuelHead>เดือน</FuelHead>
-                  <FuelHead align="right">ลิตร</FuelHead>
-                  <FuelHead align="right">บาท/ลิตร</FuelHead>
-                  <FuelHead align="right">รวมเป็นเงิน</FuelHead>
+                <tr className="bg-white text-black">
+                  <FuelHead compact={isDense}>รอบเดือน / รายการ</FuelHead>
+                  <FuelHead align="right" compact={isDense}>ลิตร</FuelHead>
+                  <FuelHead align="right" compact={isDense}>บาท/ลิตร</FuelHead>
+                  <FuelHead compact={isDense}>การคิดยอด</FuelHead>
+                  <FuelHead align="right" compact={isDense}>จำนวนเงิน</FuelHead>
                 </tr>
               </thead>
               <tbody>
                 {invoice.carryovers.map((row) => (
                   <tr key={row.id}>
-                    <FuelCell strong>{row.periodLabel || row.label}</FuelCell>
-                    <FuelCell align="right">{row.quantity ? formatNumber(row.quantity) : "-"}</FuelCell>
-                    <FuelCell align="right">{row.unitPrice ? formatUnitPrice(row.unitPrice) : "-"}</FuelCell>
-                    <FuelCell align="right" strong>{formatMoney(row.amount)}</FuelCell>
+                    <FuelCell strong compact={isDense}>
+                      {row.periodLabel || row.label}
+                    </FuelCell>
+                    <FuelCell align="right" compact={isDense} className="tabular-nums">
+                      {row.quantity ? formatNumber(row.quantity) : "-"}
+                    </FuelCell>
+                    <FuelCell align="right" compact={isDense} className="tabular-nums">
+                      {row.unitPrice ? formatUnitPrice(row.unitPrice) : "-"}
+                    </FuelCell>
+                    <FuelCell compact={isDense}>
+                      {row.includedInTotal ? "รวมในยอดนี้" : "แสดงอ้างอิง"}
+                    </FuelCell>
+                    <FuelCell align="right" strong compact={isDense} className="tabular-nums">
+                      {formatMoney(row.amount)}
+                    </FuelCell>
                   </tr>
                 ))}
-                {carryoverBlankRows.map((_, index) => (
-                  <tr key={`carryover-blank-${index}`}>
-                    <FuelCell>&nbsp;</FuelCell>
-                    <FuelCell>&nbsp;</FuelCell>
-                    <FuelCell>&nbsp;</FuelCell>
-                    <FuelCell>&nbsp;</FuelCell>
-                  </tr>
-                ))}
-                <tr>
-                  <FuelCell className="h-[6.5mm] bg-neutral-100 text-[15px]" strong>{currentMonthLabel}</FuelCell>
-                  <FuelCell className="h-[6.5mm] bg-neutral-100 text-[15px]" align="right">{formatNumber(litersTotal)}</FuelCell>
-                  <FuelCell className="h-[6.5mm] bg-neutral-100 text-[15px]" align="right">{currentRate}</FuelCell>
-                  <FuelCell className="h-[6.5mm] bg-neutral-100 text-[15px]" align="right" strong>{formatMoney(currentTotal)}</FuelCell>
-                </tr>
               </tbody>
             </table>
-          </div>
+          </section>
+        ) : null}
 
-          <div className="grid content-start gap-1.5 text-center">
-            <FuelTotalBox label="ยอดค้างเก่า" value={carryoverTotal} />
-            <FuelTotalBox label="ยอดเดือนนี้" value={currentTotal} />
-            <FuelTotalBox label="ยอดต้องจ่าย" value={invoice.total} strong />
-          </div>
-        </section>
-
-        <section className="grid grid-cols-[minmax(0,1fr)_30mm] gap-2">
-          <div className="border border-black">
-            <p className="border-b border-black bg-neutral-100 px-2 py-1 text-[10.5px] font-bold">
-              หมายเหตุ
-            </p>
-            <div className="p-2 text-[13px] leading-tight">
-              <p>{invoice.notes || "-"}</p>
-              <p className="mt-1">
-                ยอดค้างที่รวมในยอดต้องจ่าย {formatMoney(includedCarryoverTotal)} บาท
+        <section className="grid gap-4 print:break-inside-avoid sm:grid-cols-[minmax(0,1fr)_82mm]">
+          <div className="grid content-start gap-2.5">
+            <div
+              className={`rounded-sm border-[1.5px] border-black bg-white ${
+                isDense ? "p-2.5 print:p-2" : "p-3 print:p-2.5"
+              }`}
+            >
+              <p className="text-[12.5px] font-medium text-neutral-700 print:text-[12px] print:text-black">
+                จำนวนเงินทั้งสิ้น
               </p>
-              <p className="mt-1">
-                ยอดค้างที่แสดงอ้างอิง {formatMoney(carryoverTotal - includedCarryoverTotal)} บาท
+              <p
+                className={`mt-1 font-bold leading-snug text-black ${
+                  isDense ? "text-[14.5px]" : "text-[17px] print:text-[16px]"
+                }`}
+              >
+                {thaiBahtText(invoice.total)}
               </p>
             </div>
+            <div
+              className={`rounded-sm border border-neutral-800 bg-white print:border-black ${
+                isDense ? "p-2.5 print:p-2" : "p-3 print:p-2.5"
+              }`}
+            >
+              <p
+                className={
+                  isDense
+                    ? "text-[13px] font-bold text-black"
+                    : "text-[14.5px] font-bold text-black print:text-[14px]"
+                }
+              >
+                ชำระเงิน
+              </p>
+              <div
+                className={`mt-1.5 grid gap-0.5 leading-snug text-neutral-800 print:text-black ${
+                  isDense
+                    ? "text-[12px] print:text-[11.5px]"
+                    : "text-[13.5px] print:text-[13px]"
+                }`}
+              >
+                <p>อ้างอิงเลขที่เอกสาร {invoice.invoiceNo}</p>
+                {paymentLines.length ? (
+                  paymentLines.map((line) => (
+                    <p
+                      key={line}
+                      className={
+                        line.startsWith("เลขที่บัญชี")
+                          ? isDense
+                            ? "text-[13.5px] font-bold text-black"
+                            : "text-[15px] font-bold text-black"
+                          : undefined
+                      }
+                    >
+                      {line}
+                    </p>
+                  ))
+                ) : (
+                  <p>
+                    ช่องทางออนไลน์{" "}
+                    {data.stripeConfigured ? "PromptPay ผ่านลิงก์ผู้เช่า" : "ลิงก์ผู้เช่า"}
+                  </p>
+                )}
+                {contactValue ? <p>ติดต่อ {contactValue}</p> : null}
+              </div>
+            </div>
+            {hasNotesOrRefCarryover ? (
+              <div
+                className={`rounded-sm border border-neutral-800 bg-white print:border-black ${
+                  isDense
+                    ? "p-2.5 text-[12px] print:p-2 print:text-[11.5px]"
+                    : "p-3 text-[13.5px] print:p-2.5 print:text-[13px]"
+                }`}
+              >
+                <p className="font-bold text-black">หมายเหตุ</p>
+                <div className="mt-1 space-y-1 whitespace-pre-line text-neutral-800 print:text-black">
+                  {invoice.notes?.trim() ? <p>{invoice.notes}</p> : null}
+                  {referenceCarryoverTotal > 0 ? (
+                    <p>
+                      ยอดค้างชำระแสดงอ้างอิง (ไม่รวมในยอดบิลนี้){" "}
+                      {formatMoney(referenceCarryoverTotal)} บาท
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
           </div>
-          <div className="border border-black p-2 text-center">
-            <div className="mx-auto mt-5 h-8 w-24 border-b border-black" />
-            <p className="mt-1 font-semibold">ผู้วางบิล</p>
+
+          <div className="grid content-start self-start rounded-sm border-[1.5px] border-black bg-white">
+            <SummaryLine
+              label="ค่าขนส่งเดือนนี้"
+              value={invoice.subtotal}
+              compact={isDense}
+            />
+            {invoice.discount > 0 ? (
+              <SummaryLine
+                label="ส่วนลด"
+                value={invoice.discount * -1}
+                compact={isDense}
+              />
+            ) : null}
+            {invoice.vatEnabled || invoice.vatAmount > 0 ? (
+              <SummaryLine
+                label={`ภาษีมูลค่าเพิ่ม ${invoice.vatRate}%`}
+                value={invoice.vatAmount}
+                compact={isDense}
+              />
+            ) : null}
+            {includedCarryoverTotal > 0 ? (
+              <SummaryLine
+                label="ยอดค้างเก่ารวมในบิล"
+                value={includedCarryoverTotal}
+                compact={isDense}
+              />
+            ) : null}
+            <SummaryLine
+              label="ยอดต้องจ่ายสุทธิ"
+              value={invoice.total}
+              strong
+              compact={isDense}
+            />
+            {invoice.paid > 0 ? (
+              <>
+                <SummaryLine
+                  label="ชำระแล้ว"
+                  value={invoice.paid * -1}
+                  compact={isDense}
+                />
+                <SummaryLine
+                  label="ยอดค้างชำระ"
+                  value={invoice.balance}
+                  strong
+                  compact={isDense}
+                />
+              </>
+            ) : null}
           </div>
         </section>
 
-        <table className="w-full table-fixed border-collapse text-[9px]">
-          <colgroup>
-            <col className="w-[8%]" />
-            <col className="w-[16%]" />
-            <col className="w-[42%]" />
-            <col className="w-[13%]" />
-            <col className="w-[10%]" />
-            <col className="w-[11%]" />
-          </colgroup>
-          <thead>
-            <tr>
-              <FuelHead>ลำดับ</FuelHead>
-              <FuelHead>วันที่</FuelHead>
-              <FuelHead>รายการ</FuelHead>
-              <FuelHead align="right">ลิตร</FuelHead>
-              <FuelHead align="right">บาท/ลิตร</FuelHead>
-              <FuelHead align="right">เงิน</FuelHead>
-            </tr>
-          </thead>
-          <tbody>
-            {detailRows.map((item, index) => (
-              <tr key={item.id}>
-                <FuelCell align="center">{index + 1}</FuelCell>
-                <FuelCell>{formatCompactDate(item.serviceDate)}</FuelCell>
-                <FuelCell>{item.tripLabel || item.description}</FuelCell>
-                <FuelCell align="right">{formatNumber(item.quantity)}</FuelCell>
-                <FuelCell align="right">{formatUnitPrice(item.unitPrice)}</FuelCell>
-                <FuelCell align="right" strong>{formatMoney(item.amount)}</FuelCell>
-              </tr>
-            ))}
-            {detailBlankRows.map((_, index) => (
-              <tr key={`detail-blank-${index}`}>
-                <FuelCell align="center">{detailRows.length + index + 1}</FuelCell>
-                <FuelCell>&nbsp;</FuelCell>
-                <FuelCell>&nbsp;</FuelCell>
-                <FuelCell>&nbsp;</FuelCell>
-                <FuelCell>&nbsp;</FuelCell>
-                <FuelCell>&nbsp;</FuelCell>
-              </tr>
-            ))}
-            <tr>
-              <FuelCell>&nbsp;</FuelCell>
-              <FuelCell>&nbsp;</FuelCell>
-              <FuelCell strong>รวมเดือนนี้</FuelCell>
-              <FuelCell align="right" strong>{formatNumber(litersTotal)}</FuelCell>
-              <FuelCell>&nbsp;</FuelCell>
-              <FuelCell align="right" strong>{formatMoney(invoice.subtotal)}</FuelCell>
-            </tr>
-          </tbody>
-        </table>
+        <section
+          className={`mt-auto grid grid-cols-2 gap-12 text-center font-semibold text-black print:break-inside-avoid ${
+            isDense
+              ? "pt-4 text-[12.5px] print:pt-3 print:text-[12px]"
+              : "pt-8 text-[14px] print:pt-6 print:text-[13.5px]"
+          }`}
+        >
+          <SignatureBlock label="ผู้รับใบแจ้งหนี้" compact={isDense} />
+          <SignatureBlock label="ผู้วางบิล" compact={isDense} />
+        </section>
 
-        <footer className="mt-auto grid grid-cols-[minmax(0,1fr)_44mm] gap-3 text-[9px]">
+        <footer
+          className={`flex items-center justify-between gap-3 border-t border-neutral-300 pt-2 text-neutral-700 print:border-black/40 print:text-black ${
+            isDense ? "text-[11px]" : "text-[12px]"
+          }`}
+        >
           <p>กรุณาระบุเลขที่เอกสาร {invoice.invoiceNo} เมื่อชำระเงิน</p>
-          <p className="text-right">วันที่พิมพ์ {formatCompactDate(new Date().toISOString())}</p>
+          <p className="text-right tabular-nums">
+            วันที่พิมพ์ {formatCompactDate(new Date().toISOString())}
+          </p>
         </footer>
       </section>
     </article>
@@ -687,15 +873,26 @@ function FuelTransportInvoiceDocument({
 function FuelHead({
   children,
   align = "left",
+  compact = false,
 }: {
   children: ReactNode;
-  align?: "left" | "right";
+  align?: "left" | "right" | "center";
+  compact?: boolean;
 }) {
+  const alignment =
+    align === "right"
+      ? "text-right"
+      : align === "center"
+        ? "text-center"
+        : "text-left";
+
   return (
     <th
-      className={`border border-black bg-neutral-100 px-1 py-1 font-bold ${
-        align === "right" ? "text-right" : "text-left"
-      }`}
+      className={`border-x border-y-2 border-black bg-white font-bold text-black ${
+        compact
+          ? "px-1.5 py-1 print:px-1.5 print:py-1"
+          : "px-2.5 py-2 print:px-2 print:py-1.5"
+      } ${alignment}`}
     >
       {children}
     </th>
@@ -707,40 +904,27 @@ function FuelCell({
   align = "left",
   className = "",
   strong,
+  compact = false,
 }: {
   children: ReactNode;
   align?: "left" | "right" | "center";
   className?: string;
   strong?: boolean;
+  compact?: boolean;
 }) {
   const alignment =
     align === "right" ? "text-right" : align === "center" ? "text-center" : "";
 
   return (
     <td
-      className={`h-[4.5mm] border border-black px-1 py-0.5 align-middle ${
-        strong ? "font-bold" : ""
-      } ${alignment} ${className}`}
+      className={`border border-neutral-800 align-middle print:border-black ${
+        compact
+          ? "px-1.5 py-0.5 print:px-1.5 print:py-0.5"
+          : "px-2.5 py-1.5 print:px-2 print:py-1"
+      } ${strong ? "font-bold text-black" : ""} ${alignment} ${className}`}
     >
       {children}
     </td>
-  );
-}
-
-function FuelTotalBox({
-  label,
-  value,
-  strong,
-}: {
-  label: string;
-  value: number;
-  strong?: boolean;
-}) {
-  return (
-    <div className={`min-w-0 border border-black p-2 ${strong ? "border-2 bg-neutral-100" : "bg-white"}`}>
-      <p className="text-[13px] font-semibold leading-none">{label}</p>
-      <p className="mt-1 text-[24px] font-bold leading-none tabular-nums">{formatMoney(value)}</p>
-    </div>
   );
 }
 
@@ -748,24 +932,45 @@ function PartyBlock({
   title,
   name,
   lines,
+  compact = false,
 }: {
   title: string;
   name: string;
   lines: string[];
+  compact?: boolean;
 }) {
+  const filteredLines = lines.filter(Boolean);
   return (
-    <div className="min-w-0 rounded-sm border border-neutral-800 bg-white p-3.5 print:border-black print:p-3">
-      <p className="border-b border-neutral-300 pb-1.5 text-[13px] font-bold text-neutral-700 print:border-black/40 print:text-[12.5px] print:text-black">
+    <div
+      className={`min-w-0 rounded-sm border border-neutral-800 bg-white print:border-black ${
+        compact ? "p-2.5 print:p-2" : "p-3.5 print:p-3"
+      }`}
+    >
+      <p
+        className={`border-b border-neutral-300 pb-1 font-bold text-neutral-700 print:border-black/40 print:text-black ${
+          compact ? "text-[12px] print:text-[11.5px]" : "text-[13px] print:text-[12.5px]"
+        }`}
+      >
         {title}
       </p>
-      <h2 className="mt-2 text-[17px] font-bold leading-snug text-black print:text-[16px]">
+      <h2
+        className={`mt-1.5 font-bold leading-snug text-black ${
+          compact ? "text-[15.5px] print:text-[15px]" : "text-[17px] print:text-[16px]"
+        }`}
+      >
         {name || "-"}
       </h2>
-      <div className="mt-1.5 space-y-1 text-[13.5px] leading-snug text-neutral-800 print:text-[13px] print:text-black">
-        {lines.filter(Boolean).map((line, index) => (
-          <p key={`${line}-${index}`}>{line}</p>
-        ))}
-      </div>
+      {filteredLines.length ? (
+        <div
+          className={`mt-1 space-y-0.5 leading-snug text-neutral-800 print:text-black ${
+            compact ? "text-[12px] print:text-[11.5px]" : "text-[13.5px] print:text-[13px]"
+          }`}
+        >
+          {filteredLines.map((line, index) => (
+            <p key={`${line}-${index}`}>{line}</p>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -815,33 +1020,67 @@ function SummaryLine({
   label,
   value,
   strong,
+  compact = false,
 }: {
   label: string;
   value: number;
   strong?: boolean;
+  compact?: boolean;
 }) {
   return (
     <div
       className={`grid grid-cols-[minmax(0,1fr)_36mm] border-b border-neutral-800 bg-white last:border-b-0 print:border-black ${
-        strong ? "border-t-[1.5px] border-t-black text-[15.5px] font-bold print:text-[15px]" : "text-[14px] font-medium print:text-[13.5px]"
+        strong
+          ? compact
+            ? "border-t-[1.5px] border-t-black text-[14px] font-bold print:text-[13.5px]"
+            : "border-t-[1.5px] border-t-black text-[15.5px] font-bold print:text-[15px]"
+          : compact
+            ? "text-[12.5px] font-medium print:text-[12px]"
+            : "text-[14px] font-medium print:text-[13.5px]"
       }`}
     >
-      <div className="px-3 py-2 text-black print:px-2.5 print:py-1.5">
+      <div
+        className={
+          compact
+            ? "px-2.5 py-1.5 text-black print:px-2 print:py-1"
+            : "px-3 py-2 text-black print:px-2.5 print:py-1.5"
+        }
+      >
         {label}
       </div>
-      <div className="border-l border-neutral-800 px-3 py-2 text-right tabular-nums text-black print:border-black print:px-2.5 print:py-1.5">
+      <div
+        className={`border-l border-neutral-800 text-right tabular-nums text-black print:border-black ${
+          compact
+            ? "px-2.5 py-1.5 print:px-2 print:py-1"
+            : "px-3 py-2 print:px-2.5 print:py-1.5"
+        }`}
+      >
         {formatMoney(value)}
       </div>
     </div>
   );
 }
 
-function SignatureBlock({ label }: { label: string }) {
+function SignatureBlock({
+  label,
+  compact = false,
+}: {
+  label: string;
+  compact?: boolean;
+}) {
   return (
     <div>
-      <div className="mx-auto mb-2 h-10 w-44 border-b border-black print:h-8 print:w-36" />
+      <div
+        className={`mx-auto w-44 border-b border-black print:w-36 ${
+          compact ? "mb-1.5 h-7 print:h-6" : "mb-2 h-10 print:h-8"
+        }`}
+      />
       <p>{label}</p>
-      <p className="mt-1 text-[13px] font-normal text-neutral-700 print:text-[12.5px] print:text-black">
+      <p
+        className={`mt-1 font-normal text-neutral-700 print:text-black ${
+          compact ? "text-[11.5px] print:text-[11px]" : "text-[13px] print:text-[12.5px]"
+        }`}
+      >
         วันที่ ................................
       </p>
     </div>
@@ -981,90 +1220,4 @@ function EvidenceLine({ label, value }: { label: string; value: string }) {
       <span className="font-bold tabular-nums text-black">{value}</span>
     </div>
   );
-}
-
-function crc16xmodem(data: string, crc = 0xffff): number {
-  const bytes = new TextEncoder().encode(data);
-  for (let i = 0; i < bytes.length; i++) {
-    crc = (crc ^ (bytes[i] << 8)) & 0xFFFF;
-    for (let j = 0; j < 8; j++) {
-      if ((crc & 0x8000) !== 0) {
-        crc = ((crc << 1) ^ 0x1021) & 0xFFFF;
-      } else {
-        crc = (crc << 1) & 0xFFFF;
-      }
-    }
-  }
-  return crc;
-}
-
-function generateQrSvgDataUrl(payload: string) {
-  const qr = QRCode.create(payload, { errorCorrectionLevel: "M" });
-  const margin = 2;
-  const size = qr.modules.size;
-  const viewBoxSize = size + margin * 2;
-  const darkModules: string[] = [];
-
-  for (let row = 0; row < size; row++) {
-    for (let col = 0; col < size; col++) {
-      if (qr.modules.get(row, col)) {
-        darkModules.push(`M${col + margin} ${row + margin}h1v1h-1z`);
-      }
-    }
-  }
-
-  const svg = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewBoxSize} ${viewBoxSize}" shape-rendering="crispEdges">`,
-    `<rect width="${viewBoxSize}" height="${viewBoxSize}" fill="#fff"/>`,
-    `<path d="${darkModules.join("")}" fill="#000"/>`,
-    "</svg>",
-  ].join("");
-
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-}
-
-function generatePromptPayPayload(target: string, amount?: number): string {
-  const cleanTarget = target.replace(/[^0-9]/g, "");
-  if (!cleanTarget) return "";
-
-  const targetType =
-    cleanTarget.length >= 15
-      ? "03" // e-Wallet
-      : cleanTarget.length >= 13
-      ? "02" // Tax ID / Citizen ID
-      : "01"; // Phone number
-
-  let formattedTarget = cleanTarget;
-  if (cleanTarget.length < 13) {
-    formattedTarget = ("0000000000000" + cleanTarget.replace(/^0/, "66")).slice(-13);
-  }
-
-  const f = (id: string, value: string) => {
-    return [id, ("00" + value.length).slice(-2), value].join("");
-  };
-
-  const serialize = (xs: string[]) => xs.filter(Boolean).join("");
-
-  const data = [
-    f("00", "01"),
-    f("01", amount ? "12" : "11"),
-    f(
-      "29",
-      serialize([
-        f("00", "A000000677010111"),
-        f(targetType, formattedTarget),
-      ])
-    ),
-    f("58", "TH"),
-    f("53", "764"),
-    amount ? f("54", amount.toFixed(2)) : "",
-  ];
-
-  const dataToCrc = serialize(data) + "63" + "04";
-  const checksum = crc16xmodem(dataToCrc, 0xffff);
-  const formattedCrc = ("0000" + checksum.toString(16).toUpperCase()).slice(-4);
-  
-  data.push(f("63", formattedCrc));
-
-  return serialize(data);
 }

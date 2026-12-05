@@ -618,18 +618,58 @@ function InvoiceEditDialog({
     rowId: string,
     key: keyof Omit<
       InvoiceEditFormRow,
-      "id" | "itemId" | "meterReadingId" | "serviceDate" | "tripLabel" | "displayOrder"
+      "id" | "itemId" | "meterReadingId" | "tripLabel" | "displayOrder"
     >,
     value: string,
   ) {
     setRows((current) =>
-      current.map((row) =>
-        row.id === rowId ? { ...row, [key]: value } : row,
-      ),
+      current.map((row) => {
+        if (row.id !== rowId) return row;
+        if (key === "description" && row.type === "fuel_transport") {
+          return { ...row, description: value, tripLabel: value };
+        }
+        if (key === "type" && value === "fuel_transport") {
+          return {
+            ...row,
+            type: value,
+            tripLabel: row.description.trim(),
+            serviceDate: row.serviceDate || dateInputValue(invoice.issueDate),
+          };
+        }
+        return { ...row, [key]: value };
+      }),
     );
   }
 
   function addRow() {
+    const isFuelInvoice =
+      invoice.type === "fuel_transport" ||
+      rows.every((row) => row.type === "fuel_transport");
+
+    if (isFuelInvoice) {
+      const lastRow = rows.at(-1);
+      const lastDate =
+        rows.reduce(
+          (latest, row) =>
+            row.serviceDate && row.serviceDate > latest ? row.serviceDate : latest,
+          "",
+        ) || dateInputValue(invoice.issueDate);
+
+      setRows((current) => [
+        ...current,
+        createInvoiceEditRow(undefined, {
+          type: "fuel_transport",
+          serviceDate: lastDate,
+          quantity: lastRow?.quantity || "",
+          unitPrice:
+            lastRow?.unitPrice ||
+            getDefaultFuelTransportUnitPrice(getTenant(data, tenantId)),
+          description: "",
+        }),
+      ]);
+      return;
+    }
+
     setRows((current) => [...current, createInvoiceEditRow()]);
   }
 
@@ -815,7 +855,12 @@ function InvoiceEditDialog({
             {rows.map((row, index) => (
               <div
                 key={row.id}
-                className="grid min-w-0 gap-3 rounded-2xl border border-border/70 p-3 lg:grid-cols-[9rem_minmax(0,1fr)_6rem_9rem_2.5rem]"
+                className={cn(
+                  "grid min-w-0 gap-3 rounded-2xl border border-border/70 p-3",
+                  row.type === "fuel_transport"
+                    ? "lg:grid-cols-[9rem_9.5rem_minmax(0,1fr)_6rem_8rem_2.5rem]"
+                    : "lg:grid-cols-[9rem_minmax(0,1fr)_6rem_9rem_2.5rem]",
+                )}
               >
                 <div className="grid gap-2">
                   <Label>ประเภท</Label>
@@ -837,9 +882,24 @@ function InvoiceEditDialog({
                     </SelectContent>
                   </Select>
                 </div>
+                {row.type === "fuel_transport" ? (
+                  <div className="grid gap-2">
+                    <Label htmlFor={`editInvoiceServiceDate-${row.id}`}>
+                      วันที่วิ่ง
+                    </Label>
+                    <Input
+                      id={`editInvoiceServiceDate-${row.id}`}
+                      type="date"
+                      value={row.serviceDate ?? ""}
+                      onChange={(event) =>
+                        updateRow(row.id, "serviceDate", event.target.value)
+                      }
+                    />
+                  </div>
+                ) : null}
                 <div className="grid min-w-0 gap-2">
                   <Label htmlFor={`editInvoiceDescription-${row.id}`}>
-                    รายละเอียด
+                    {row.type === "fuel_transport" ? "รายละเอียด / รอบวิ่ง" : "รายละเอียด"}
                   </Label>
                   <Textarea
                     id={`editInvoiceDescription-${row.id}`}

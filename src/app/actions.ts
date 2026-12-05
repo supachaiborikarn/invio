@@ -315,7 +315,7 @@ function parseFuelTripItems(value: string): ActionFailure | { ok: true; items: I
         quantity,
         unitPrice,
         amount: quantity * unitPrice,
-        serviceDate: toDateValue(trip.date).toISOString(),
+        serviceDate: new Date(`${trip.date}T00:00:00.000Z`).toISOString(),
         tripLabel,
         displayOrder: index,
       };
@@ -410,16 +410,18 @@ function parseEditableInvoiceItems(
     return { ok: false, message: "รายการในใบแจ้งหนี้ไม่ถูกต้อง" };
   }
 
-  const invalidFuelIndex = parsed.data.findIndex((item) =>
-    item.type === "fuel_transport" && (
-      !item.description.trim() ||
-      !Number.isSafeInteger(item.quantity) ||
-      item.quantity <= 0 ||
-      !Number.isFinite(item.unitPrice) ||
-      item.unitPrice <= 0 ||
-      (item.serviceDate !== undefined && Number.isNaN(new Date(item.serviceDate).getTime()))
-    ),
-  );
+  const invalidFuelIndex = parsed.data.findIndex((item) => {
+    const serviceDate = item.serviceDate?.trim() || undefined;
+    return (
+      item.type === "fuel_transport" &&
+      (!item.description.trim() ||
+        !Number.isSafeInteger(item.quantity) ||
+        item.quantity <= 0 ||
+        !Number.isFinite(item.unitPrice) ||
+        item.unitPrice <= 0 ||
+        (serviceDate !== undefined && Number.isNaN(new Date(serviceDate).getTime())))
+    );
+  });
   if (invalidFuelIndex >= 0) {
     return {
       ok: false,
@@ -427,14 +429,17 @@ function parseEditableInvoiceItems(
     };
   }
 
-  const invalidRowIndex = parsed.data.findIndex((item) =>
-    !item.description.trim() ||
-    !Number.isSafeInteger(item.quantity) ||
-    item.quantity <= 0 ||
-    !Number.isFinite(item.unitPrice) ||
-    item.unitPrice <= 0 ||
-    (item.serviceDate !== undefined && Number.isNaN(new Date(item.serviceDate).getTime())),
-  );
+  const invalidRowIndex = parsed.data.findIndex((item) => {
+    const serviceDate = item.serviceDate?.trim() || undefined;
+    return (
+      !item.description.trim() ||
+      !Number.isSafeInteger(item.quantity) ||
+      item.quantity <= 0 ||
+      !Number.isFinite(item.unitPrice) ||
+      item.unitPrice <= 0 ||
+      (serviceDate !== undefined && Number.isNaN(new Date(serviceDate).getTime()))
+    );
+  });
   if (invalidRowIndex >= 0) {
     return {
       ok: false,
@@ -448,6 +453,17 @@ function parseEditableInvoiceItems(
       const description = item.description.trim();
       const quantity = Math.max(Math.round(item.quantity), 1);
       const unitPrice = Number.isFinite(item.unitPrice) ? item.unitPrice : 0;
+      const serviceDate = item.serviceDate?.trim() || undefined;
+      const rawTripLabel = item.tripLabel?.trim() ?? "";
+      const tripLabel =
+        type === "fuel_transport"
+          ? !rawTripLabel ||
+            description === rawTripLabel ||
+            (description !== `ค่าขนส่งน้ำมัน ${rawTripLabel}` &&
+              !description.startsWith(`ค่าขนส่งน้ำมัน ${rawTripLabel} `))
+            ? description
+            : rawTripLabel
+          : rawTripLabel || undefined;
 
       if (!description || unitPrice <= 0) return null;
 
@@ -459,8 +475,8 @@ function parseEditableInvoiceItems(
         unitPrice,
         amount: quantity * unitPrice,
         meterReadingId: item.meterReadingId || undefined,
-        serviceDate: item.serviceDate || undefined,
-        tripLabel: item.tripLabel || undefined,
+        serviceDate,
+        tripLabel,
         displayOrder: item.displayOrder ?? index,
       };
     })

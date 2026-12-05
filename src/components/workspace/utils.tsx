@@ -308,20 +308,80 @@ export function normalizeFuelCarryoverRows(
   }).filter((row) => row.amount > 0);
 }
 
-export function createInvoiceEditRow(item?: InvoiceItem): InvoiceEditFormRow {
+export function resolveFuelItemDisplayLabel(
+  item: Pick<InvoiceItem, "description" | "tripLabel">,
+): string {
+  const tripLabel = item.tripLabel?.trim() ?? "";
+  const description = item.description?.trim() ?? "";
+
+  if (!tripLabel) return description;
+  if (!description) return tripLabel;
+  if (description === tripLabel) return tripLabel;
+  if (
+    description === `ค่าขนส่งน้ำมัน ${tripLabel}` ||
+    description.startsWith(`ค่าขนส่งน้ำมัน ${tripLabel} `)
+  ) {
+    return tripLabel;
+  }
+
+  return description;
+}
+
+export function createInvoiceEditRow(
+  item?: InvoiceItem,
+  defaults?: {
+    type?: InvoiceType;
+    serviceDate?: string;
+    unitPrice?: number | string;
+    quantity?: number | string;
+    tripLabel?: string;
+    description?: string;
+  },
+): InvoiceEditFormRow {
+  const type =
+    item?.type && editableInvoiceTypes.includes(item.type)
+      ? item.type
+      : defaults?.type && editableInvoiceTypes.includes(defaults.type)
+        ? defaults.type
+        : "other";
+  const fuelLabel =
+    type === "fuel_transport"
+      ? item
+        ? resolveFuelItemDisplayLabel(item)
+        : defaults?.description ?? defaults?.tripLabel ?? ""
+      : "";
+
   return {
     id: createId("invoice-edit-row"),
     itemId: item?.id,
-    type:
-      item?.type && editableInvoiceTypes.includes(item.type)
-        ? item.type
-        : "other",
-    description: item?.description ?? "",
-    quantity: String(item?.quantity ?? 1),
-    unitPrice: String(item?.unitPrice ?? 0),
+    type,
+    description:
+      type === "fuel_transport"
+        ? fuelLabel
+        : item?.description ?? defaults?.description ?? "",
+    quantity:
+      item?.quantity !== undefined
+        ? String(item.quantity)
+        : defaults?.quantity !== undefined
+          ? String(defaults.quantity)
+          : "1",
+    unitPrice:
+      item?.unitPrice !== undefined
+        ? String(item.unitPrice)
+        : defaults?.unitPrice !== undefined
+          ? String(defaults.unitPrice)
+          : "0",
     meterReadingId: item?.meterReadingId,
-    serviceDate: item?.serviceDate,
-    tripLabel: item?.tripLabel,
+    serviceDate:
+      type === "fuel_transport"
+        ? item?.serviceDate
+          ? dateInputValue(item.serviceDate)
+          : defaults?.serviceDate ?? ""
+        : item?.serviceDate ?? defaults?.serviceDate,
+    tripLabel:
+      type === "fuel_transport"
+        ? fuelLabel
+        : item?.tripLabel ?? defaults?.tripLabel,
     displayOrder: item?.displayOrder,
   };
 }
@@ -329,19 +389,31 @@ export function createInvoiceEditRow(item?: InvoiceItem): InvoiceEditFormRow {
 export function normalizeInvoiceEditRows(
   rows: InvoiceEditFormRow[],
 ): InvoiceEditPayloadItem[] {
-  return rows.map((row) => ({
-    itemId: row.itemId,
-    type: row.type,
-    description: row.description.trim(),
-    quantity: row.type === "fuel_transport"
-      ? Number(String(row.quantity).replace(/,/g, "")) || 0
-      : Math.max(Math.round(Number(row.quantity) || 1), 1),
-    unitPrice: Number(String(row.unitPrice).replace(/,/g, "")) || 0,
-    meterReadingId: row.meterReadingId,
-    serviceDate: row.serviceDate,
-    tripLabel: row.tripLabel,
-    displayOrder: row.displayOrder,
-  }));
+  return rows.map((row, index) => {
+    const trimmedDescription = row.description.trim();
+    const trimmedDate = row.serviceDate?.trim() ?? "";
+    const serviceDate = !trimmedDate
+      ? undefined
+      : /^\d{4}-\d{2}-\d{2}$/.test(trimmedDate)
+        ? `${trimmedDate}T00:00:00.000Z`
+        : trimmedDate;
+
+    return {
+      itemId: row.itemId,
+      type: row.type,
+      description: trimmedDescription,
+      quantity:
+        row.type === "fuel_transport"
+          ? Number(String(row.quantity).replace(/,/g, "")) || 0
+          : Math.max(Math.round(Number(row.quantity) || 1), 1),
+      unitPrice: Number(String(row.unitPrice).replace(/,/g, "")) || 0,
+      meterReadingId: row.meterReadingId,
+      serviceDate,
+      tripLabel:
+        row.type === "fuel_transport" ? trimmedDescription : row.tripLabel,
+      displayOrder: index,
+    };
+  });
 }
 
 export function invoiceEditItemsFromJson(value: string): InvoiceItem[] {

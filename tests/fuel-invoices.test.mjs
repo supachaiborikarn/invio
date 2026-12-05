@@ -48,7 +48,7 @@ function loadDefinitions(relativePath, names, globals = {}, parentFunction) {
 }
 
 const billing = loadDefinitions("../src/lib/billing.ts", [
-  "formatDate", "formatCurrency", "formatNumber", "calculateInvoiceTotals", "deriveInvoiceStatus",
+  "formatDate", "formatCurrency", "formatNumber", "formatInvoiceType", "calculateInvoiceTotals", "deriveInvoiceStatus",
 ]);
 const actions = loadDefinitions("../src/app/actions.ts", [
   "toDateValue",
@@ -83,6 +83,8 @@ const utils = loadDefinitions("../src/components/workspace/utils.tsx", [
   "createFuelCarryoverRow",
   "today",
   "dateInputValue",
+  "resolveFuelItemDisplayLabel",
+  "createInvoiceEditRow",
 ], { formatBillingDate: billing.formatDate });
 
 const validTrip = { date: "2026-10-03", label: "รอบวิ่ง 1", quantity: 38000, unitPrice: 0.21 };
@@ -433,4 +435,163 @@ test("demo invoice editing recomputes manual carryovers, referenced carryovers a
   assert.equal(invoice.carryovers.length, 2);
   assert.equal(invoice.carryovers[0].includedInTotal, true);
   assert.equal(invoice.carryovers[1].includedInTotal, false);
+});
+
+test("resolveFuelItemDisplayLabel and edit round-trip sync description, tripLabel, serviceDate, and displayOrder", () => {
+  assert.equal(
+    utils.resolveFuelItemDisplayLabel({
+      description: "ค่าขนส่งน้ำมัน รอบวิ่ง 1 02/11/2569",
+      tripLabel: "รอบวิ่ง 1",
+    }),
+    "รอบวิ่ง 1",
+  );
+  assert.equal(
+    utils.resolveFuelItemDisplayLabel({
+      description: "ส่งน้ำมันปั๊มบางจาก คลองขลุง",
+      tripLabel: "รอบวิ่ง 1",
+    }),
+    "ส่งน้ำมันปั๊มบางจาก คลองขลุง",
+  );
+  assert.equal(
+    utils.resolveFuelItemDisplayLabel({
+      description: "รายการเพิ่มใหม่",
+      tripLabel: "",
+    }),
+    "รายการเพิ่มใหม่",
+  );
+
+  const original = {
+    id: "fuel-item-1",
+    type: "fuel_transport",
+    description: "ค่าขนส่งน้ำมัน รอบวิ่ง 1 02/11/2569",
+    quantity: 11000,
+    unitPrice: 0.29,
+    amount: 3190,
+    serviceDate: "2026-11-02T00:00:00.000Z",
+    tripLabel: "รอบวิ่ง 1",
+    displayOrder: 0,
+  };
+  const editRow = utils.createInvoiceEditRow(original);
+  assert.equal(editRow.description, "รอบวิ่ง 1");
+  assert.equal(editRow.tripLabel, "รอบวิ่ง 1");
+  assert.equal(editRow.serviceDate, "2026-11-02");
+
+  editRow.description = "ส่งน้ำมันปั๊มบางจาก คลองขลุง";
+  editRow.serviceDate = "2026-11-05";
+  const normalized = utils.normalizeInvoiceEditRows([editRow]);
+  assert.equal(normalized[0].description, "ส่งน้ำมันปั๊มบางจาก คลองขลุง");
+  assert.equal(normalized[0].tripLabel, "ส่งน้ำมันปั๊มบางจาก คลองขลุง");
+  assert.equal(normalized[0].serviceDate, "2026-11-05T00:00:00.000Z");
+  assert.equal(normalized[0].displayOrder, 0);
+
+  const serverParsed = actions.parseEditableInvoiceItems(JSON.stringify(normalized));
+  assert.equal(serverParsed.ok, true);
+  assert.equal(serverParsed.items[0].description, "ส่งน้ำมันปั๊มบางจาก คลองขลุง");
+  assert.equal(serverParsed.items[0].tripLabel, "ส่งน้ำมันปั๊มบางจาก คลองขลุง");
+  assert.equal(serverParsed.items[0].serviceDate, "2026-11-05T00:00:00.000Z");
+
+  // Even if an older payload sends stale tripLabel alongside an edited description, server updates tripLabel.
+  const stalePayload = actions.parseEditableInvoiceItems(
+    JSON.stringify([
+      {
+        itemId: "fuel-item-1",
+        type: "fuel_transport",
+        description: "แก้ไขปลายทางใหม่",
+        quantity: 11000,
+        unitPrice: 0.29,
+        serviceDate: "",
+        tripLabel: "รอบวิ่ง 1",
+      },
+    ]),
+  );
+  assert.equal(stalePayload.ok, true);
+  assert.equal(stalePayload.items[0].tripLabel, "แก้ไขปลายทางใหม่");
+  assert.equal(stalePayload.items[0].serviceDate, undefined);
+});
+
+test("InvoiceEditDialog exposes serviceDate for fuel rows, syncs tripLabel, and adds fuel_transport rows", () => {
+  const hooks = hookHarness();
+  const issuerHelpers = loadDefinitions("../src/components/workspace/invoice-panel.tsx", [
+    "getDefaultIssuerProfile",
+    "getSelectableIssuerProfiles",
+  ]);
+  const { InvoiceEditDialog } = loadDefinitions(
+    "../src/components/workspace/invoice-panel.tsx",
+    ["InvoiceEditDialog"],
+    {
+      ...uiSymbols,
+      ...utils,
+      ...billing,
+      ...issuerHelpers,
+      ...hooks,
+      cn: (...values) => values.filter(Boolean).join(" "),
+    },
+  );
+  const fuelInvoice = {
+    id: "inv-fuel-edit",
+    tenantId: "tenant",
+    cycleId: "october",
+    issuerProfileId: "issuer",
+    invoiceNo: "INV-256912-00079",
+    type: "fuel_transport",
+    issueDate: "2026-12-05",
+    dueDate: "2026-12-15",
+    vatEnabled: false,
+    discount: 0,
+    notes: "",
+    carryovers: [],
+    items: [
+      {
+        id: "fuel-1",
+        type: "fuel_transport",
+        description: "ค่าขนส่งน้ำมัน รอบวิ่ง 1 02/11/2569",
+        quantity: 11000,
+        unitPrice: 0.29,
+        amount: 3190,
+        serviceDate: "2026-11-02T00:00:00.000Z",
+        tripLabel: "รอบวิ่ง 1",
+        displayOrder: 0,
+      },
+    ],
+  };
+
+  const render = () => {
+    hooks.reset();
+    return InvoiceEditDialog({
+      data: fixtureData,
+      invoice: fuelInvoice,
+      onSaved: () => {},
+      onUpdateInvoice: async () => true,
+    });
+  };
+
+  let tree = render();
+  const dateInput = elements(tree, "Input").find((el) =>
+    el.props.id?.startsWith("editInvoiceServiceDate-"),
+  );
+  const descTextarea = elements(tree, "Textarea").find((el) =>
+    el.props.id?.startsWith("editInvoiceDescription-"),
+  );
+  assert.ok(dateInput);
+  assert.equal(dateInput.props.value, "2026-11-02");
+  assert.equal(descTextarea.props.value, "รอบวิ่ง 1");
+
+  dateInput.props.onChange({ target: { value: "2026-11-03" } });
+  descTextarea.props.onChange({ target: { value: "ส่งปั๊มปตท. นครชุม" } });
+
+  elements(render(), "Button")
+    .find((el) => el.props.onClick?.name === "addRow")
+    .props.onClick();
+
+  tree = render();
+  const payload = JSON.parse(
+    elements(tree, "input").find((el) => el.props.name === "itemsJson").props.value,
+  );
+  assert.equal(payload.length, 2);
+  assert.equal(payload[0].description, "ส่งปั๊มปตท. นครชุม");
+  assert.equal(payload[0].tripLabel, "ส่งปั๊มปตท. นครชุม");
+  assert.equal(payload[0].serviceDate, "2026-11-03T00:00:00.000Z");
+  assert.equal(payload[1].type, "fuel_transport");
+  assert.equal(payload[1].serviceDate, "2026-11-03T00:00:00.000Z");
+  assert.equal(payload[1].displayOrder, 1);
 });

@@ -547,8 +547,7 @@ test("demo handleRentInvoiceSubmit and handleInvoiceUpdate preserve custom issue
   assert.equal(currentData.invoices[0].total, 22400);
 });
 
-test("InvoiceDocument omits black table bar and PromptPay QR while keeping FuelTransportInvoiceDocument intact", () => {
-  const QRCode = require("qrcode");
+test("InvoiceDocument and FuelTransportInvoiceDocument render clean ink-saving layouts without PromptPay QR", () => {
   const { InvoiceDocument, FuelTransportInvoiceDocument } = loadDefinitions(
     "../src/components/invoice-document.tsx",
     [
@@ -565,11 +564,11 @@ test("InvoiceDocument omits black table bar and PromptPay QR while keeping FuelT
       "thaiBahtText",
       "issuerForInvoice",
       "formatCompactDate",
+      "resolveFuelItemDisplayLabel",
       "InvoiceDocument",
       "FuelTransportInvoiceDocument",
       "FuelHead",
       "FuelCell",
-      "FuelTotalBox",
       "PartyBlock",
       "TableHead",
       "TableCell",
@@ -579,12 +578,8 @@ test("InvoiceDocument omits black table bar and PromptPay QR while keeping FuelT
       "MeterEvidenceBlock",
       "EvidenceImageBox",
       "EvidenceLine",
-      "crc16xmodem",
-      "generateQrSvgDataUrl",
-      "generatePromptPayPayload",
     ],
     {
-      QRCode,
       TextEncoder,
       formatInvoiceType: billing.formatInvoiceType,
       formatNumber: billing.formatNumber,
@@ -645,16 +640,75 @@ test("InvoiceDocument omits black table bar and PromptPay QR while keeping FuelT
       ...rentInvoice,
       id: "inv-fuel-1",
       type: "fuel_transport",
+      notes: "",
       items: [
         {
           id: "fuel-1",
           type: "fuel_transport",
-          description: "ค่าขนส่งน้ำมัน รอบวิ่ง 1",
+          description: "ค่าขนส่งน้ำมัน รอบวิ่ง 1 02/11/2569",
           quantity: 38000,
           unitPrice: 0.21,
           amount: 7980,
-          serviceDate: "2026-11-01T00:00:00.000Z",
+          serviceDate: "2026-11-01T17:00:00.000Z",
           tripLabel: "รอบวิ่ง 1",
+          displayOrder: 0,
+        },
+        {
+          id: "fuel-2",
+          type: "fuel_transport",
+          description: "ส่งน้ำมันปั๊มบางจาก คลองขลุง",
+          quantity: 15000,
+          unitPrice: 0.29,
+          amount: 4350,
+          serviceDate: "2026-11-06T00:00:00.000Z",
+          tripLabel: "รอบวิ่ง 2",
+          displayOrder: 1,
+        },
+      ],
+    },
+    tenant: fixtureData.tenants[0],
+    cycle: fixtureData.cycles[0],
+  });
+
+  const serializedFuel = JSON.stringify(fuelTree);
+  assert.equal(elements(fuelTree, "img").length, 0);
+  assert.equal(serializedFuel.includes("PromptPay"), false);
+  assert.equal(serializedFuel.includes("ยอดค้างที่รวมในยอดต้องจ่าย 0.00 บาท"), false);
+  assert.equal(serializedFuel.includes("Line ID -"), false);
+  assert.equal(serializedFuel.includes("ยอดค้างชำระยกมา"), false);
+  assert.equal(serializedFuel.includes("รอบวิ่ง 1"), true);
+  assert.equal(serializedFuel.includes("ส่งน้ำมันปั๊มบางจาก คลองขลุง"), true);
+  assert.equal(serializedFuel.includes("\"children\":\"รอบวิ่ง 2\""), false);
+  assert.ok(serializedFuel.lastIndexOf("ผู้วางบิล") > serializedFuel.indexOf("รวมเดือนนี้"));
+
+  const fuelWithCarryoverTree = FuelTransportInvoiceDocument({
+    data: fixtureData,
+    invoice: {
+      ...rentInvoice,
+      id: "inv-fuel-2",
+      type: "fuel_transport",
+      items: [
+        {
+          id: "fuel-1",
+          type: "fuel_transport",
+          description: "ค่าขนส่งน้ำมัน รอบวิ่ง 1 02/11/2569",
+          quantity: 38000,
+          unitPrice: 0.21,
+          amount: 7980,
+          serviceDate: "2026-11-01T17:00:00.000Z",
+          tripLabel: "รอบวิ่ง 1",
+          displayOrder: 0,
+        },
+      ],
+      carryovers: [
+        {
+          id: "co-1",
+          label: "ยอดค้าง มกราคม 2569",
+          periodLabel: "ม.ค. 69",
+          quantity: 760000,
+          unitPrice: 0.17,
+          amount: 129200,
+          includedInTotal: true,
           displayOrder: 0,
         },
       ],
@@ -662,5 +716,5 @@ test("InvoiceDocument omits black table bar and PromptPay QR while keeping FuelT
     tenant: fixtureData.tenants[0],
     cycle: fixtureData.cycles[0],
   });
-  assert.ok(elements(fuelTree, "img").length === 1);
+  assert.equal(JSON.stringify(fuelWithCarryoverTree).includes("ยอดค้างชำระยกมา"), true);
 });
