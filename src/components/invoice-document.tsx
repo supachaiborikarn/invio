@@ -52,19 +52,6 @@ function documentTitle(invoice: Invoice) {
   return `ใบแจ้งหนี้${formatInvoiceType(invoice.type)}`;
 }
 
-function invoiceStatusText(status: Invoice["status"]) {
-  const labels: Record<Invoice["status"], string> = {
-    draft: "ร่าง",
-    issued: "รอชำระ",
-    partial: "ชำระบางส่วน",
-    paid: "ชำระแล้ว",
-    overdue: "เกินกำหนด",
-    void: "ยกเลิก",
-  };
-
-  return labels[status];
-}
-
 function addressLines(value: string) {
   return value
     .split(/\n+/)
@@ -274,7 +261,6 @@ export function InvoiceDocument({
             <DocMeta label="เลขที่เอกสาร" value={invoice.invoiceNo} size="invoice" />
             <DocMeta label="วันที่ออก" value={formatInvoiceDate(invoice.issueDate)} size="invoice" />
             <DocMeta label="ครบกำหนด" value={formatInvoiceDate(invoice.dueDate)} size="invoice" />
-            <DocMeta label="สถานะ" value={invoiceStatusText(invoice.status)} size="invoice" />
           </div>
         </header>
 
@@ -540,7 +526,6 @@ function FuelTransportInvoiceDocument({
             <DocMeta label="เลขที่เอกสาร" value={invoice.invoiceNo} size="invoice" />
             <DocMeta label="วันที่ออก" value={formatInvoiceDate(invoice.issueDate)} size="invoice" />
             <DocMeta label="ครบกำหนด" value={formatInvoiceDate(invoice.dueDate)} size="invoice" />
-            <DocMeta label="สถานะ" value={invoiceStatusText(invoice.status)} size="invoice" />
           </div>
         </header>
 

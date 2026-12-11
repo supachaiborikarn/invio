@@ -556,7 +556,6 @@ test("InvoiceDocument and FuelTransportInvoiceDocument render clean ink-saving l
       "formatInvoiceDate",
       "formatMeterDate",
       "documentTitle",
-      "invoiceStatusText",
       "addressLines",
       "thaiDigits",
       "thaiNumberBelowMillion",
@@ -633,6 +632,8 @@ test("InvoiceDocument and FuelTransportInvoiceDocument render clean ink-saving l
   assert.equal(elements(standardTree, "img").length, 0);
   assert.equal(serialized.includes("22,500.50"), true);
   assert.equal(serialized.includes("ค่าเช่าพื้นที่ BNT รอบ 1-30 พย 69"), true);
+  assert.equal(serialized.includes("สถานะ"), false);
+  assert.equal(serialized.includes("รอชำระ"), false);
 
   const fuelTree = FuelTransportInvoiceDocument({
     data: fixtureData,
@@ -679,6 +680,8 @@ test("InvoiceDocument and FuelTransportInvoiceDocument render clean ink-saving l
   assert.equal(serializedFuel.includes("รอบวิ่ง 1"), true);
   assert.equal(serializedFuel.includes("ส่งน้ำมันปั๊มบางจาก คลองขลุง"), true);
   assert.equal(serializedFuel.includes("\"children\":\"รอบวิ่ง 2\""), false);
+  assert.equal(serializedFuel.includes("สถานะ"), false);
+  assert.equal(serializedFuel.includes("รอชำระ"), false);
   assert.ok(serializedFuel.lastIndexOf("ผู้วางบิล") > serializedFuel.indexOf("รวมเดือนนี้"));
 
   const fuelWithCarryoverTree = FuelTransportInvoiceDocument({
