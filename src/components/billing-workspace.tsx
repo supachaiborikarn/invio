@@ -1349,10 +1349,7 @@ export function BillingWorkspace({
     if (result.ok) router.refresh();
   }
 
-  async function handleVoidInvoice(invoiceId: string): Promise<boolean> {
-    const reason = window.prompt("เหตุผลยกเลิกใบแจ้งหนี้");
-    if (!reason) return false;
-    
+  async function handleVoidInvoice(invoiceId: string, reason = ""): Promise<boolean> {
     if (!data.databaseConfigured) {
       setData((current) => ({
         ...current,
@@ -1368,7 +1365,7 @@ export function BillingWorkspace({
 
     const formData = new FormData();
     formData.set("invoiceId", invoiceId);
-    formData.set("reason", reason);
+    if (reason) formData.set("reason", reason);
     const result = await voidInvoiceAction(
       { ok: false, message: "" },
       formData,

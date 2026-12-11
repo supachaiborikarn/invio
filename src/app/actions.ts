@@ -2203,8 +2203,8 @@ export async function voidInvoiceAction(
   const invoiceId = textValue(formData, "invoiceId");
   const reason = textValue(formData, "reason");
 
-  if (!invoiceId || !reason) {
-    return { ok: false, message: "กรุณาระบุเหตุผลยกเลิกใบแจ้งหนี้" };
+  if (!invoiceId) {
+    return { ok: false, message: "ไม่พบใบแจ้งหนี้" };
   }
 
   const db = getDb();
@@ -2215,10 +2215,10 @@ export async function voidInvoiceAction(
     .set({
       status: "void",
       balanceSatang: 0,
-      notes: reason,
+      ...(reason ? { notes: reason } : {}),
       updatedAt: new Date(),
     })
-    .where(eq(invoices.id, invoiceId));
+    .where(and(eq(invoices.id, invoiceId), eq(invoices.organizationId, organizationId)));
 
   await db.insert(invoiceAuditLogs).values({
     organizationId,
@@ -2229,6 +2229,7 @@ export async function voidInvoiceAction(
   });
 
   revalidatePath("/");
+  revalidatePath(`/print/invoice/${invoiceId}`);
   return { ok: true, message: "ยกเลิกใบแจ้งหนี้แล้ว" };
 }
 

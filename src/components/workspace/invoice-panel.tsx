@@ -469,18 +469,25 @@ function VoidInvoiceButton({
   buttonVariant?: "ghost" | "outline";
 }) {
   const [open, setOpen] = useState(false);
+  const [voiding, setVoiding] = useState(false);
 
   const handleVoid = async () => {
-    const ok = await onVoidInvoice(invoice.id);
-    if (ok) {
-      setOpen(false);
+    if (voiding) return;
+    setVoiding(true);
+    try {
+      const ok = await onVoidInvoice(invoice.id);
+      if (ok) {
+        setOpen(false);
+      }
+    } finally {
+      setVoiding(false);
     }
   };
 
   const isOutline = buttonVariant === "outline";
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!voiding) setOpen(nextOpen); }}>
       <DialogTrigger asChild>
         {isOutline ? (
           <Button
@@ -503,16 +510,23 @@ function VoidInvoiceButton({
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent
+        className="sm:max-w-md"
+        showCloseButton={!voiding}
+        onEscapeKeyDown={(event) => { if (voiding) event.preventDefault(); }}
+        onPointerDownOutside={(event) => { if (voiding) event.preventDefault(); }}
+      >
         <DialogHeader>
           <DialogTitle className="text-destructive font-bold">ยืนยันการยกเลิกใบแจ้งหนี้</DialogTitle>
           <DialogDescription className="leading-relaxed text-sm">
-            คุณแน่ใจหรือไม่ว่าต้องการยกเลิกใบแจ้งหนี้เลขที่ **{invoice.invoiceNo}**? การยกเลิกใบแจ้งหนี้จะเซ็ตยอดค้างเป็น 0 และไม่สามารถเปลี่ยนสถานะกลับคืนมาได้อีก
+            คุณแน่ใจหรือไม่ว่าต้องการยกเลิกใบแจ้งหนี้เลขที่ <strong>{invoice.invoiceNo}</strong>? การยกเลิกใบแจ้งหนี้จะเซ็ตยอดค้างเป็น 0 และไม่สามารถเปลี่ยนสถานะกลับคืนมาได้อีก
           </DialogDescription>
         </DialogHeader>
         <div className="flex justify-end gap-2 pt-3 border-t border-border/50">
-          <Button variant="outline" size="sm" onClick={() => setOpen(false)}>ย้อนกลับ</Button>
-          <Button variant="destructive" size="sm" onClick={handleVoid}>ยืนยันยกเลิก</Button>
+          <Button variant="outline" size="sm" disabled={voiding} onClick={() => setOpen(false)}>ย้อนกลับ</Button>
+          <Button variant="destructive" size="sm" disabled={voiding} onClick={handleVoid}>
+            {voiding ? <><LoaderCircle className="size-4 animate-spin" /> กำลังยกเลิก…</> : "ยืนยันยกเลิก"}
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

@@ -721,3 +721,46 @@ test("InvoiceDocument and FuelTransportInvoiceDocument render clean ink-saving l
   });
   assert.equal(JSON.stringify(fuelWithCarryoverTree).includes("ยอดค้างชำระยกมา"), true);
 });
+
+test("demo handleVoidInvoice voids an invoice without prompting for a reason", async () => {
+  let currentData = {
+    ...fixtureData,
+    invoices: [
+      {
+        id: "inv-void-1",
+        invoiceNo: "INV-256912-00001",
+        status: "issued",
+        balance: 22000,
+      },
+    ],
+  };
+  let actionMessage = "";
+  let promptCalled = false;
+  const { handleVoidInvoice } = loadDefinitions(
+    "../src/components/billing-workspace.tsx",
+    ["handleVoidInvoice"],
+    {
+      data: currentData,
+      setData(update) {
+        currentData = update(currentData);
+      },
+      setActionMessage(message) {
+        actionMessage = message;
+      },
+      window: {
+        prompt() {
+          promptCalled = true;
+          return "";
+        },
+      },
+    },
+    "BillingWorkspace",
+  );
+
+  const ok = await handleVoidInvoice("inv-void-1");
+  assert.equal(ok, true);
+  assert.equal(promptCalled, false);
+  assert.equal(currentData.invoices[0].status, "void");
+  assert.equal(currentData.invoices[0].balance, 0);
+  assert.equal(actionMessage, "ยกเลิกใบแจ้งหนี้แล้ว");
+});
