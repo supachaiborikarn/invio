@@ -252,10 +252,6 @@ export function InvoiceDocument({
             <h1 className="mt-1 text-[32px] font-bold leading-tight text-black print:text-[30px]">
               {documentTitle(invoice)}
             </h1>
-            <p className="mt-1.5 text-[15px] font-medium text-neutral-700 print:text-[14px] print:text-black">
-              {formatInvoiceType(invoice.type)}
-              {cycle?.label ? ` · ${cycle.label}` : ""}
-            </p>
           </div>
           <div className="grid gap-1.5 rounded-sm border-[1.5px] border-black bg-white px-3.5 py-2.5 print:px-3 print:py-2">
             <DocMeta label="เลขที่เอกสาร" value={invoice.invoiceNo} size="invoice" />

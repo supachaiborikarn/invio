@@ -634,6 +634,8 @@ test("InvoiceDocument and FuelTransportInvoiceDocument render clean ink-saving l
   assert.equal(serialized.includes("ค่าเช่าพื้นที่ BNT รอบ 1-30 พย 69"), true);
   assert.equal(serialized.includes("สถานะ"), false);
   assert.equal(serialized.includes("รอชำระ"), false);
+  assert.equal(serialized.includes(" · พฤศจิกายน 2569"), false);
+  assert.equal(serialized.includes("\"ค่าเช่า\""), false);
 
   const fuelTree = FuelTransportInvoiceDocument({
     data: fixtureData,
